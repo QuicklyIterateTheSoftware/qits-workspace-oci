@@ -41,8 +41,23 @@ fi
 qits_domain=${QITS_DOMAIN:-wohlben.eu}
 QITS_MAVEN_REPOSITORY_URL="https://registry.qits.$qits_domain/artifacts/maven/maven"
 QITS_MAVEN_CENTRAL_URL="https://mirror.qits.$qits_domain/mirror/maven/central"
-export QITS_MAVEN_REPOSITORY_URL QITS_MAVEN_CENTRAL_URL
 unset qits_domain
+
+# A NODE-ROUTED LEASE (qits-3004) OVERRIDES EITHER ADDRESS. The runner writes
+# /run/qits-node/artifacts.env with the node mirror's own QITS_NODE_MAVEN_REPOSITORY_URL /
+# QITS_NODE_MAVEN_CENTRAL_URL for a routed lease, or an empty file otherwise; see
+# qits-node-artifacts.sh for why it is parsed line by line and never sourced. A value that is
+# absent, or set empty, leaves the derived platform address above untouched — a missing or empty
+# file therefore behaves byte for byte as before this existed.
+. /etc/qits/qits-node-artifacts.sh
+qits_node_artifacts_env=/run/qits-node/artifacts.env
+qits_val=$(qits_node_artifact "$qits_node_artifacts_env" QITS_NODE_MAVEN_REPOSITORY_URL) \
+  && QITS_MAVEN_REPOSITORY_URL=$qits_val
+qits_val=$(qits_node_artifact "$qits_node_artifacts_env" QITS_NODE_MAVEN_CENTRAL_URL) \
+  && QITS_MAVEN_CENTRAL_URL=$qits_val
+unset qits_node_artifacts_env qits_val
+
+export QITS_MAVEN_REPOSITORY_URL QITS_MAVEN_CENTRAL_URL
 
 # INERT WITHOUT A CREDENTIAL. Both hosts answer 401 anonymously, so routing Maven at them with
 # nothing to authenticate with would fail every build that stock Maven Central would have served;

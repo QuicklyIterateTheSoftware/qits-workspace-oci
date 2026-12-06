@@ -71,6 +71,8 @@
 qits_domain=${QITS_DOMAIN:-wohlben.eu}
 qits_hosted="registry.qits.$qits_domain"
 qits_proxy="mirror.qits.$qits_domain"
+qits_registry_url="https://$qits_hosted/artifacts/npm/npm/"
+qits_proxy_url="https://$qits_proxy/npm/npmjs/"
 case "${0##*/}" in
   npx) qits_real=/usr/bin/npx ;;
   *) qits_real=/usr/bin/npm ;;
@@ -82,7 +84,21 @@ if [ -n "${QITS_TOKEN:-}" ]; then
     "npm_config_//$qits_hosted/artifacts/npm/npm/:_authToken=$QITS_TOKEN" \
     "npm_config_//$qits_proxy/npm/npmjs/:_authToken=$QITS_TOKEN" "$@"
 fi
+
+# A NODE-ROUTED LEASE (qits-3004) OVERRIDES EITHER REGISTRY with the node mirror's own address,
+# read from /run/qits-node/artifacts.env the same way the Maven profile reads it — see
+# /etc/qits/qits-node-artifacts.sh, shared with that profile, for why it is parsed rather than
+# sourced.
+# The four `_authToken` keys above are UNCHANGED either way: they stay keyed to the platform
+# hostnames, which is exactly what makes them harmless when routed (npm only ever sends a host's
+# key to that host, so they simply go unused), and the node mirror gateway gets no key of its own —
+# it is reached over the lease network, not the public edge, and needs none.
+. /etc/qits/qits-node-artifacts.sh
+qits_node_artifacts_env=/run/qits-node/artifacts.env
+qits_val=$(qits_node_artifact "$qits_node_artifacts_env" QITS_NODE_NPM_PROXY_URL) && qits_proxy_url=$qits_val
+qits_val=$(qits_node_artifact "$qits_node_artifacts_env" QITS_NODE_NPM_REGISTRY_URL) && qits_registry_url=$qits_val
+
 exec env \
-  "npm_config_registry=https://$qits_proxy/npm/npmjs/" \
-  "npm_config_@qits:registry=https://$qits_hosted/artifacts/npm/npm/" \
+  "npm_config_registry=$qits_proxy_url" \
+  "npm_config_@qits:registry=$qits_registry_url" \
   "$@"

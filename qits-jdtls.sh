@@ -30,6 +30,14 @@
 # QITS_TOKEN as a bearer header and nothing else.
 #
 # A caller that passes its own pluginCustomization keeps it: Equinox reads only one.
+#
+# NODE ROUTING (qits-3004) NEEDS NOTHING HERE. The settings file this launcher points m2e at
+# reads ${env.QITS_MAVEN_REPOSITORY_URL} / ${env.QITS_MAVEN_CENTRAL_URL} — the same two names
+# qits-workspace-profile.sh exports, already overridden there from a node-routed lease's
+# /run/qits-node/artifacts.env when it applies. jdt.ls, like this launcher, runs as a descendant of
+# the login shell the workspace daemon starts every command in (`bash -lc`), so it inherits
+# whichever value the profile exported — there is no second place that URL is computed, and no
+# second file to teach about the node mirror.
 
 JDTLS=/opt/jdtls/bin/jdtls
 CUSTOMIZATION=/etc/qits/jdtls-plugin-customization.ini

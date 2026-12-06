@@ -116,6 +116,17 @@ nothing rewrites a lockfile. A workspace never needs a token file for any of thi
 (`HOME` is shared across every agent container, qits-1918) and no `NPM_CONFIG_USERCONFIG` pointing
 somewhere else — `npm` and `npx` on `PATH` already carry the credential.
 
+**A node-routed lease (qits-3004) overrides either registry.** The runner of a target that caches
+artifacts writes `/run/qits-node/artifacts.env` with the node mirror's own
+`QITS_NODE_NPM_PROXY_URL`/`QITS_NODE_NPM_REGISTRY_URL`, or an empty file when the lease is not
+routed. The shim reads it a line at a time — never `.` (source) it, since it is lease-supplied
+content — through the function in `/etc/qits/qits-node-artifacts.sh`, shared with the Maven
+profile below. A value that is absent, or set empty, leaves the platform address above untouched;
+one that is there replaces only the registry it names. The `_authToken` keys are unaffected either
+way: they stay keyed to the platform hostnames, which is what makes them harmless when routed (npm
+only ever sends a host's key to that host), and the node mirror gateway gets no key of its own — it
+sits on the lease network, not the public edge, and needs none.
+
 Plus `/etc/profile.d/qits-workspace.sh` for every login shell: a passwd entry for the arbitrary uid,
 and the Maven settings that send the `qits-maven` repository to
 `https://registry.qits.<domain>/artifacts/maven/maven` and Maven Central through the cache at
@@ -124,7 +135,10 @@ and the Maven settings that send the `qits-maven` repository to
 `Authorization: Bearer` header and no username or password; without it no settings are applied and
 Maven stays on stock Maven Central. A caller that already passes its own `-s`/`--settings` keeps it
 either way. The profile derives the two mirror URLs from `QITS_DOMAIN` and exports them for the
-settings file to read; nothing injects them.
+settings file to read; nothing injects them. The same node-routed lease overrides either exported
+URL from `/run/qits-node/artifacts.env`'s `QITS_NODE_MAVEN_REPOSITORY_URL`/`QITS_NODE_MAVEN_CENTRAL_URL`,
+by the same `qits-node-artifacts.sh` reader the npm shim uses, with the same all-or-nothing rule: a
+missing or empty file, or a part the file does not mention, changes nothing.
 
 The language server gets the same settings by a different route, because jdt.ls resolves through its
 embedded m2e, which never reads `MAVEN_ARGS` (qits-2962). `jdtls` on `PATH` is
@@ -135,7 +149,9 @@ nothing. m2e reads no `conf/settings.xml`, and its user settings default to `~/.
 `HOME`, which is `/workspace` in a project agent container, so an image-level path is the only one it
 can be given. A client that sends `java.configuration.maven.*Settings`, or a user `settings.xml`,
 still layers over these settings. `mvn` and `./mvnw` are unaffected and still get the file once,
-through `MAVEN_ARGS`.
+through `MAVEN_ARGS`. The launcher itself needs no node-routing logic of its own: jdt.ls runs as a
+descendant of the same login shell the workspace daemon starts every command in, so it inherits
+whichever `QITS_MAVEN_REPOSITORY_URL`/`QITS_MAVEN_CENTRAL_URL` the profile above already resolved.
 
 ### Go
 

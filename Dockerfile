@@ -449,10 +449,18 @@ RUN git config --system --add safe.directory '*'
 # The settings carry QITS_TOKEN as a bearer header, no username or password at all, and the
 # profile snippet below applies them whenever a workspace carries a token. See the file's own header
 # for the full reasoning.
+#
+# qits-node-artifacts.sh (qits-3004) is the one shared reader of /run/qits-node/artifacts.env — the
+# node-routed lease's own mirror addresses — for both this profile and the npm shim below. It is
+# installed under /etc/qits/ beside the settings file it is not: those two scripts `.` it, they
+# never `.` artifacts.env itself. See its own header for why.
+COPY qits-node-artifacts.sh /etc/qits/qits-node-artifacts.sh
 COPY qits-maven-settings-token.xml /etc/qits/maven-settings-token.xml
 COPY qits-workspace-profile.sh /etc/profile.d/qits-workspace.sh
-RUN chmod 0644 /etc/qits/maven-settings-token.xml /etc/profile.d/qits-workspace.sh \
+RUN chmod 0644 /etc/qits/qits-node-artifacts.sh /etc/qits/maven-settings-token.xml /etc/profile.d/qits-workspace.sh \
     && chmod g=u /etc/passwd \
+    # Sourced by two different scripts below; a syntax error in it has to break the BUILD too.
+    && bash -n /etc/qits/qits-node-artifacts.sh \
     # A login shell must survive this file, so a syntax error has to break the BUILD, not every
     # command in every workspace: bash -n parses without executing.
     && bash -n /etc/profile.d/qits-workspace.sh \
@@ -478,7 +486,30 @@ RUN chmod 0644 /etc/qits/maven-settings-token.xml /etc/profile.d/qits-workspace.
          xmllint --noout /etc/qits/maven-settings-token.xml; \
        else \
          [ "$(grep -c '<httpHeaders>' /etc/qits/maven-settings-token.xml)" = 2 ]; \
-       fi
+       fi \
+    # qits-3004: a node-routed lease's /run/qits-node/artifacts.env overrides either Maven URL;
+    # absent or empty must change nothing (byte for byte what the profile derived on its own), a
+    # key set empty or a junk line must be ignored, and a key that is there must win.
+    && rm -f /run/qits-node/artifacts.env \
+    && out=$(QITS_DOMAIN=t.example bash -c '. /etc/profile.d/qits-workspace.sh; printf "%s|%s" "$QITS_MAVEN_REPOSITORY_URL" "$QITS_MAVEN_CENTRAL_URL"') \
+    && derived="https://registry.qits.t.example/artifacts/maven/maven|https://mirror.qits.t.example/mirror/maven/central" \
+    && { [ "$out" = "$derived" ] \
+         || { echo "qits-workspace-profile.sh: no artifacts.env changed the derived URLs ($out)" >&2; exit 1; }; } \
+    && mkdir -p /run/qits-node && : > /run/qits-node/artifacts.env \
+    && out=$(QITS_DOMAIN=t.example bash -c '. /etc/profile.d/qits-workspace.sh; printf "%s|%s" "$QITS_MAVEN_REPOSITORY_URL" "$QITS_MAVEN_CENTRAL_URL"') \
+    && { [ "$out" = "$derived" ] \
+         || { echo "qits-workspace-profile.sh: an empty artifacts.env changed the derived URLs ($out)" >&2; exit 1; }; } \
+    && printf 'JUNK LINE WITH NO EQUALS\n# a comment\nQITS_NODE_MAVEN_REPOSITORY_URL=http://10.0.0.5:47380/artifacts/registry/artifacts/maven/maven\nQITS_NODE_MAVEN_CENTRAL_URL=\n' \
+         > /run/qits-node/artifacts.env \
+    && out=$(QITS_DOMAIN=t.example bash -c '. /etc/profile.d/qits-workspace.sh; printf "%s|%s" "$QITS_MAVEN_REPOSITORY_URL" "$QITS_MAVEN_CENTRAL_URL"') \
+    && { [ "$out" = "http://10.0.0.5:47380/artifacts/registry/artifacts/maven/maven|https://mirror.qits.t.example/mirror/maven/central" ] \
+         || { echo "qits-workspace-profile.sh: artifacts.env did not override only the repository URL ($out)" >&2; exit 1; }; } \
+    && printf 'QITS_NODE_MAVEN_REPOSITORY_URL=http://10.0.0.5:47380/artifacts/registry/artifacts/maven/maven\nQITS_NODE_MAVEN_CENTRAL_URL=http://10.0.0.5:47380/artifacts/mirror/mirror/maven/central\n' \
+         > /run/qits-node/artifacts.env \
+    && out=$(QITS_DOMAIN=t.example bash -c '. /etc/profile.d/qits-workspace.sh; printf "%s|%s" "$QITS_MAVEN_REPOSITORY_URL" "$QITS_MAVEN_CENTRAL_URL"') \
+    && { [ "$out" = "http://10.0.0.5:47380/artifacts/registry/artifacts/maven/maven|http://10.0.0.5:47380/artifacts/mirror/mirror/maven/central" ] \
+         || { echo "qits-workspace-profile.sh: artifacts.env did not override both Maven URLs ($out)" >&2; exit 1; }; } \
+    && rm -rf /run/qits-node
 
 # The same settings for the language server (qits-2962). jdt.ls resolves dependencies through its
 # embedded m2e, which never reads MAVEN_ARGS, so the profile above never reached it: it dialled both
@@ -560,7 +591,35 @@ RUN chmod 0755 /usr/local/bin/npm \
     # And assert the shim itself still routes an npx invocation to the real npx rather than falling
     # through to npm's own default — the one line that makes the symlink above actually do its job.
     && { grep -qF 'npx) qits_real=/usr/bin/npx' /usr/local/bin/npm \
-         || { echo "npm shim: npx is no longer routed to the real npx (qits-2254)" >&2; exit 1; }; }
+         || { echo "npm shim: npx is no longer routed to the real npx (qits-2254)" >&2; exit 1; }; } \
+    # qits-3004: a node-routed lease's /run/qits-node/artifacts.env overrides either registry —
+    # run the real `npm config get`, so what is asserted is what npm itself resolves, not a string
+    # in the shim. Absent or empty must change nothing; a key set empty or a junk line is ignored;
+    # a key that is there wins, and only the registry it names.
+    && rm -f /run/qits-node/artifacts.env \
+    && { [ "$(QITS_DOMAIN=t.example QITS_TOKEN=t npm config get registry)" = "https://mirror.qits.t.example/npm/npmjs/" ] \
+         && [ "$(QITS_DOMAIN=t.example QITS_TOKEN=t npm config get @qits:registry)" = "https://registry.qits.t.example/artifacts/npm/npm/" ] \
+         || { echo "npm shim: no artifacts.env changed the derived registries" >&2; exit 1; }; } \
+    && mkdir -p /run/qits-node && : > /run/qits-node/artifacts.env \
+    && { [ "$(QITS_DOMAIN=t.example QITS_TOKEN=t npm config get registry)" = "https://mirror.qits.t.example/npm/npmjs/" ] \
+         && [ "$(QITS_DOMAIN=t.example QITS_TOKEN=t npm config get @qits:registry)" = "https://registry.qits.t.example/artifacts/npm/npm/" ] \
+         || { echo "npm shim: an empty artifacts.env changed the derived registries" >&2; exit 1; }; } \
+    && printf 'JUNK LINE WITH NO EQUALS\n# a comment\nQITS_NODE_NPM_PROXY_URL=http://10.0.0.5:47380/artifacts/mirror/npm/npmjs/\nQITS_NODE_NPM_REGISTRY_URL=\n' \
+         > /run/qits-node/artifacts.env \
+    && { [ "$(QITS_DOMAIN=t.example QITS_TOKEN=t npm config get registry)" = "http://10.0.0.5:47380/artifacts/mirror/npm/npmjs/" ] \
+         && [ "$(QITS_DOMAIN=t.example QITS_TOKEN=t npm config get @qits:registry)" = "https://registry.qits.t.example/artifacts/npm/npm/" ] \
+         || { echo "npm shim: artifacts.env did not override only the proxy registry" >&2; exit 1; }; } \
+    && printf 'QITS_NODE_NPM_PROXY_URL=http://10.0.0.5:47380/artifacts/mirror/npm/npmjs/\nQITS_NODE_NPM_REGISTRY_URL=http://10.0.0.5:47380/artifacts/registry/artifacts/npm/npm/\n' \
+         > /run/qits-node/artifacts.env \
+    && { [ "$(QITS_DOMAIN=t.example QITS_TOKEN=t npm config get registry)" = "http://10.0.0.5:47380/artifacts/mirror/npm/npmjs/" ] \
+         && [ "$(QITS_DOMAIN=t.example QITS_TOKEN=t npm config get @qits:registry)" = "http://10.0.0.5:47380/artifacts/registry/artifacts/npm/npm/" ] \
+         || { echo "npm shim: artifacts.env did not override both registries" >&2; exit 1; }; } \
+    # The _authToken keys stay keyed to the platform hostnames even while routed — npm only ever
+    # sends a host's key to that host, so the node gateway in the two checks above got none and
+    # needed none; nothing in the registered keys should ever name it.
+    && { ! npm config list 2>/dev/null | grep -q '10\.0\.0\.5.*_authToken' \
+         || { echo "npm shim: an _authToken key was added for the node mirror gateway" >&2; exit 1; }; } \
+    && rm -rf /run/qits-node
 
 # ---- the qits CLI, on PATH in every agent container ------------------------------------------
 # `qits` is the platform's own command line, and it is the thing an agent should reach for before
