@@ -77,9 +77,8 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 # Git invokes a credential helper for every HTTP remote it needs credentials for.  This one answers
-# with the workspace's own QITS_TOKEN, and ONLY for the injected qits-githost authority and any
-# https host of the platform itself
-# (<one label>.qits.<QITS_DOMAIN>, qits-3220).  A checkout
+# with the workspace's own QITS_TOKEN, and ONLY for the injected qits-githost authority
+# (QITS_GIT_AUTH_HOST).  A checkout
 # can contain arbitrary submodule remotes, so a generic helper which answered those too would
 # disclose a platform credential to repository-controlled hosts.  Without QITS_TOKEN it answers
 # nothing at all, and git falls through to its next helper.
@@ -96,23 +95,18 @@ RUN chmod 0755 /usr/local/bin/qits-git-credential \
          *"password=t"*) ;; \
          *) echo "qits-git-credential: QITS_TOKEN branch did not answer password=t" >&2; exit 1 ;; \
        esac \
-    # The platform's own hosts (qits-3220): any https host with exactly one label in front of
-    # qits.<QITS_DOMAIN> answers (the domain from QITS_DOMAIN, else from QITS_GIT_AUTH_HOST); a
-    # deeper or foreign host, a bare qits.<d>, a port or plain http does not.
-    && for yes in 'QITS_DOMAIN=d.eu|ci.qits.d.eu' 'QITS_GIT_AUTH_HOST=githost.qits.d.eu|ci.qits.d.eu'; do \
-         out=$(printf 'protocol=https\nhost=%s\n\n' "${yes#*|}" \
-           | env QITS_TOKEN=t "${yes%%|*}" /usr/local/bin/qits-git-credential get); \
-         case "$out" in *"password=t"*) ;; \
-           *) echo "qits-git-credential: platform host ${yes#*|} did not answer" >&2; exit 1 ;; esac; \
+    # Only QITS_GIT_AUTH_HOST answers: a sibling platform host (same estate, a different
+    # authority) gets nothing, whether or not QITS_DOMAIN is set alongside it.
+    && for no in ci.qits.d.eu; do \
+         out=$(printf 'protocol=https\nhost=%s\n\n' "$no" \
+           | QITS_TOKEN=t QITS_GIT_AUTH_HOST=githost.qits.d.eu QITS_DOMAIN=d.eu /usr/local/bin/qits-git-credential get); \
+         [ -z "$out" ] || { echo "qits-git-credential: answered sibling platform host $no" >&2; exit 1; }; \
        done \
     && for no in a.b.qits.d.eu qits.d.eu githost.qits.d.eu.evil.com evil.com ci.qits.d.eu:8443; do \
          out=$(printf 'protocol=https\nhost=%s\n\n' "$no" \
            | QITS_TOKEN=t QITS_GIT_AUTH_HOST=githost.qits.d.eu /usr/local/bin/qits-git-credential get); \
          [ -z "$out" ] || { echo "qits-git-credential: answered $no" >&2; exit 1; }; \
        done \
-    && out=$(printf 'protocol=http\nhost=ci.qits.d.eu\n\n' \
-         | QITS_TOKEN=t QITS_GIT_AUTH_HOST=githost.qits.d.eu /usr/local/bin/qits-git-credential get) \
-    && { [ -z "$out" ] || { echo "qits-git-credential: answered a platform host over http" >&2; exit 1; }; } \
     # QITS_TOKEN is the only credential the helper knows: assert no client-credentials mint has
     # come back into it (qits-876 retired the commissioned client pair).
     && { ! grep -q -e QITS_COMMISSIONED_CLIENT -e client_credentials /usr/local/bin/qits-git-credential \
