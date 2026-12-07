@@ -608,6 +608,10 @@ RUN chmod 0755 /usr/local/bin/npm \
     && { [ "$(QITS_DOMAIN=t.example QITS_TOKEN=t npm config get registry)" = "http://10.0.0.5:47380/artifacts/mirror/npm/npmjs/" ] \
          && [ "$(QITS_DOMAIN=t.example QITS_TOKEN=t npm config get @qits:registry)" = "http://10.0.0.5:47380/artifacts/registry/artifacts/npm/npm/" ] \
          || { echo "npm shim: artifacts.env did not override both registries" >&2; exit 1; }; } \
+    # npm matches noproxy by host, never by CIDR, so the routed shim must name the gateway itself
+    # or npm sends the node mirror through the egress proxy (qits-3004 verification).
+    && { NO_PROXY=localhost,192.168.0.0/16 QITS_DOMAIN=t.example QITS_TOKEN=t npm config get noproxy | grep -qx 'localhost,192.168.0.0/16,10.0.0.5,10.0.0.5' \
+         || { echo "npm shim: a routed lease did not add the node mirror to npm's noproxy ($(NO_PROXY=localhost,192.168.0.0/16 npm config get noproxy))" >&2; exit 1; }; } \
     # The _authToken keys stay keyed to the platform hostnames even while routed — npm only ever
     # sends a host's key to that host, so the node gateway in the two checks above got none and
     # needed none; nothing in the registered keys should ever name it.

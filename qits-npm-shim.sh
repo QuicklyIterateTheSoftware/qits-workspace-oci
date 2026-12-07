@@ -95,8 +95,28 @@ fi
 # it is reached over the lease network, not the public edge, and needs none.
 . /etc/qits/qits-node-artifacts.sh
 qits_node_artifacts_env=/run/qits-node/artifacts.env
-qits_val=$(qits_node_artifact "$qits_node_artifacts_env" QITS_NODE_NPM_PROXY_URL) && qits_proxy_url=$qits_val
-qits_val=$(qits_node_artifact "$qits_node_artifacts_env" QITS_NODE_NPM_REGISTRY_URL) && qits_registry_url=$qits_val
+qits_node_hosts=
+qits_val=$(qits_node_artifact "$qits_node_artifacts_env" QITS_NODE_NPM_PROXY_URL) \
+  && qits_proxy_url=$qits_val && qits_node_hosts=$qits_val
+qits_val=$(qits_node_artifact "$qits_node_artifacts_env" QITS_NODE_NPM_REGISTRY_URL) \
+  && qits_registry_url=$qits_val && qits_node_hosts="$qits_node_hosts $qits_val"
+
+# THE NODE MIRROR IS NEVER REACHED THROUGH THE EGRESS PROXY. The egress hook routes outbound HTTP
+# through qits-egress and exempts the private ranges in NO_PROXY as CIDRs (192.168.0.0/16, …), which
+# curl and the JVM understand but npm does not: npm matches noproxy entries against the host name
+# only, so it sent the node mirror's gateway address to the proxy, which refuses a passthrough
+# (403 "passthrough refused", found verifying qits-3004). So a routed lease adds the mirror's own
+# host, exactly as the URL names it, to npm's noproxy, after whatever the environment already lists.
+if [ -n "$qits_node_hosts" ]; then
+  qits_noproxy=${npm_config_noproxy:-${NO_PROXY:-${no_proxy:-}}}
+  for qits_url in $qits_node_hosts; do
+    qits_host=${qits_url#*://}
+    qits_host=${qits_host%%/*}
+    qits_host=${qits_host%%:*}
+    qits_noproxy="${qits_noproxy:+$qits_noproxy,}$qits_host"
+  done
+  set -- "npm_config_noproxy=$qits_noproxy" "$@"
+fi
 
 exec env \
   "npm_config_registry=$qits_proxy_url" \
