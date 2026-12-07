@@ -158,8 +158,20 @@ whichever `QITS_MAVEN_REPOSITORY_URL`/`QITS_MAVEN_CENTRAL_URL` the profile above
 `go`, `gofmt`, `gopls` and `sqlc` are on `PATH` in `/usr/local/bin`. `sqlc` (1.31.1, the same as
 ci-slot) generates the data layer of a Go service on Postgres (qits-3131). The module cache is `GOPATH=/caches/go`
 and the build cache `GOCACHE=/caches/go-build`, both writable by any uid and not under `HOME`.
-`GOTOOLCHAIN=local`: a `go.mod` that asks for a newer Go fails instead of downloading one. Modules
-still come from proxy.golang.org; routing them through qits-mirror is qits-3105.
+`GOTOOLCHAIN=local`: a `go.mod` that asks for a newer Go fails instead of downloading one.
+
+Modules come from the platform only, with the same values a CI lease gets (qits-ci's `CiSlotSpecs`,
+qits-3356). The login-shell profile sets `GOPROXY` to
+`https://registry.qits.<domain>/artifacts/go/go,https://mirror.qits.<domain>/mirror/go/golang,off`
+and `GONOSUMDB=qits.<domain>`, both from `QITS_DOMAIN`, over any value the container was created
+with. With `QITS_TOKEN` set it also sets `GOAUTH=/etc/qits/qits-goauth`, a command that answers the
+two https hosts with the token as a bearer, as CI's does. On a node-routed lease, a non-empty
+`QITS_NODE_GOPROXY` in `/run/qits-node/artifacts.env` (the node mirror's two Go paths, then `off`)
+replaces `GOPROXY`, read by the same `qits-node-artifacts.sh` reader. Go sends `GOAUTH` headers over
+https only, so the plain-http node mirror never gets the token. `test-go-profile.sh`, run by the
+`check` target as root, proves all of this, including a `go mod download` against a plain-http stub
+that must see no `Authorization` header. gopls runs below the same login shell and inherits the
+values. The image build itself still installs gopls from proxy.golang.org.
 
 ### The egress init hook — `/etc/qits/init.d/50-egress.sh`
 

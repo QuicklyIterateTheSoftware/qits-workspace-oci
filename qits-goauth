@@ -1,0 +1,12 @@
+#!/bin/sh
+# GOAUTH's command (qits-3356): the container's QITS_TOKEN as a bearer for the two platform hosts
+# GOPROXY names, registry.qits.<domain> and mirror.qits.<domain>. The same script qits-ci's
+# BOOTSTRAP writes for a CI step (CiSlotSettings, qits-3107), installed here as an image file
+# instead: it holds no token, it reads QITS_TOKEN when go asks, so the token is written to no file.
+#
+# go asks for headers for https requests only (go help goauth), so a plain http GOPROXY entry — the
+# node mirror on a node-routed lease — never gets this credential, and the hosts below are https
+# anyway. Any URL go names as an argument gets the same answer. No token or no domain: no headers.
+[ -n "$QITS_TOKEN" ] && [ -n "$QITS_DOMAIN" ] || exit 0
+printf 'https://registry.qits.%s\nhttps://mirror.qits.%s\n\nAuthorization: Bearer %s\n\n' \
+  "$QITS_DOMAIN" "$QITS_DOMAIN" "$QITS_TOKEN"

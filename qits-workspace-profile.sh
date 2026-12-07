@@ -74,3 +74,27 @@ case " ${MAVEN_ARGS:-} " in
     fi
     ;;
 esac
+
+# --- 3. point Go at the platform's modules (qits-3356) --------------------------------------------
+# The same three variables a CI lease gets (qits-ci's CiSlotSpecs and CiSlotAddresses), so `go`
+# here never reads proxy.golang.org: GOPROXY is qits-artifacts' hosted modules, then qits-mirror's
+# cache of proxy.golang.org, then `off`; GONOSUMDB names the platform's own module prefix, which no
+# public checksum database knows. Derived from QITS_DOMAIN like the Maven URLs above, and set over
+# whatever the container was created with.
+qits_domain=${QITS_DOMAIN:-wohlben.eu}
+GOPROXY="https://registry.qits.$qits_domain/artifacts/go/go,https://mirror.qits.$qits_domain/mirror/go/golang,off"
+GONOSUMDB="qits.$qits_domain"
+unset qits_domain
+
+# A node-routed lease uses the node mirror's two Go paths instead (QITS_NODE_GOPROXY, written by the
+# runner since qits-3308), read the same way as the Maven URLs. Absent or empty: the value above.
+qits_val=$(qits_node_artifact /run/qits-node/artifacts.env QITS_NODE_GOPROXY) && GOPROXY=$qits_val
+unset qits_val
+export GOPROXY GONOSUMDB
+
+# THE CREDENTIAL, AS CI GIVES IT: GOAUTH names a command that answers the two https platform hosts
+# with QITS_TOKEN as a bearer. go sends GOAUTH headers over https only, so the http node mirror
+# never gets the token. Without QITS_TOKEN, GOAUTH is left alone, as the Maven settings are.
+if [ -n "${QITS_TOKEN:-}" ]; then
+  GOAUTH=/etc/qits/qits-goauth; export GOAUTH
+fi

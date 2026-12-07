@@ -448,10 +448,17 @@ RUN git config --system --add safe.directory '*'
 # node-routed lease's own mirror addresses — for both this profile and the npm shim below. It is
 # installed under /etc/qits/ beside the settings file it is not: those two scripts `.` it, they
 # never `.` artifacts.env itself. See its own header for why.
+#
+# qits-goauth (qits-3356) is the command the profile names as GOAUTH: it answers the two https
+# platform hosts with QITS_TOKEN, as a CI step's does. It holds no token. test-go-profile.sh, run by
+# the `check` target, proves the Go part of the profile.
 COPY qits-node-artifacts.sh /etc/qits/qits-node-artifacts.sh
 COPY qits-maven-settings-token.xml /etc/qits/maven-settings-token.xml
+COPY qits-goauth /etc/qits/qits-goauth
 COPY qits-workspace-profile.sh /etc/profile.d/qits-workspace.sh
 RUN chmod 0644 /etc/qits/qits-node-artifacts.sh /etc/qits/maven-settings-token.xml /etc/profile.d/qits-workspace.sh \
+    && chmod 0755 /etc/qits/qits-goauth \
+    && sh -n /etc/qits/qits-goauth \
     && chmod g=u /etc/passwd \
     # Sourced by two different scripts below; a syntax error in it has to break the BUILD too.
     && bash -n /etc/qits/qits-node-artifacts.sh \
@@ -786,7 +793,12 @@ RUN bad="$(find / -xdev \( -uid +65535 -o -gid +65535 \) -print 2>/dev/null | he
 # nowhere: test-egress-hook.sh --installed runs the real qits-trust-init and /etc/qits/init.d with a
 # stub `qits` first on PATH, as `nobody` because a container's daemon need not be root. It also fails
 # when the base predates hook sourcing or the pinned CLI lacks `egress forward` (see the label above).
+#
+# test-go-profile.sh (qits-3356) runs first, as root, because it writes /run/qits-node/artifacts.env,
+# the path the profile reads.
 FROM workspace-base AS check
+COPY test-go-profile.sh /tmp/test-go-profile.sh
+RUN sh /tmp/test-go-profile.sh
 COPY test-egress-hook.sh /tmp/test-egress-hook.sh
 USER nobody
 RUN sh /tmp/test-egress-hook.sh --installed
