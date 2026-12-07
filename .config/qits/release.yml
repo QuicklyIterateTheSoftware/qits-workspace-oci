@@ -42,9 +42,9 @@ release-request:
       # The credential is what qits-ci already put in QITS_MAVEN_AUTH_USR/PSW — the run's token
       # subject and token (qits-443) — read straight from the step's environment by
       # .qits-maven-settings.xml, so nothing here touches it.
-      QITS_MAVEN_CENTRAL_URL="https://mirror.qits.$qits_domain/mirror/maven/central" \
+      QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://mirror.qits.$qits_domain/mirror/maven/central}" \
       ./mvnw -B -ntp -s .qits-maven-settings.xml verify \
-        -Dqits.maven.repository.url="https://registry.qits.$qits_domain/artifacts/maven/maven"
+        -Dqits.maven.repository.url="${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}"
 
   - image: qits/build-images/ci-base:latest
     build: true
@@ -96,9 +96,9 @@ release:
       # The credential is what qits-ci already put in QITS_MAVEN_AUTH_USR/PSW — the run's token
       # subject and token (qits-443) — read straight from the step's environment by
       # .qits-maven-settings.xml, so nothing here touches it.
-      QITS_MAVEN_CENTRAL_URL="https://mirror.qits.$qits_domain/mirror/maven/central" \
+      QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://mirror.qits.$qits_domain/mirror/maven/central}" \
       ./mvnw -B -ntp -s .qits-maven-settings.xml verify \
-        -Dqits.maven.repository.url="https://registry.qits.$qits_domain/artifacts/maven/maven"
+        -Dqits.maven.repository.url="${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}"
 
   - image: qits/build-images/ci-base:latest
     build: true
