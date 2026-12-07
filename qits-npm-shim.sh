@@ -96,8 +96,9 @@ fi
 . /etc/qits/qits-node-artifacts.sh
 qits_node_artifacts_env=/run/qits-node/artifacts.env
 qits_node_hosts=
+qits_replace_host=
 qits_val=$(qits_node_artifact "$qits_node_artifacts_env" QITS_NODE_NPM_PROXY_URL) \
-  && qits_proxy_url=$qits_val && qits_node_hosts=$qits_val
+  && qits_proxy_url=$qits_val && qits_node_hosts=$qits_val && qits_replace_host=always
 qits_val=$(qits_node_artifact "$qits_node_artifacts_env" QITS_NODE_NPM_REGISTRY_URL) \
   && qits_registry_url=$qits_val && qits_node_hosts="$qits_node_hosts $qits_val"
 
@@ -116,6 +117,17 @@ if [ -n "$qits_node_hosts" ]; then
     qits_noproxy="${qits_noproxy:+$qits_noproxy,}$qits_host"
   done
   set -- "npm_config_noproxy=$qits_noproxy" "$@"
+fi
+
+# A LOCKFILE INSTALL READS THROUGH IT TOO (qits-3294). `npm ci` fetches every tarball from the
+# lockfile's `resolved` url, which names the platform hosts (and must: qits-ci-service checks the
+# origins, and nothing rewrites a lockfile), not from the registry set above. While the default
+# registry is the node mirror, `replace-registry-host=always` makes npm fetch each one from the
+# DEFAULT registry's host instead — the @qits scope's too, which is why it follows the proxy URL
+# and not the hosted one — keeping the lockfile's own path, which the node mirror answers by that
+# path. Unrouted, npm's own default stays: `always` would send @qits tarballs to mirror.qits.
+if [ -n "$qits_replace_host" ]; then
+  set -- "npm_config_replace_registry_host=$qits_replace_host" "$@"
 fi
 
 exec env \

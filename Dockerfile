@@ -593,6 +593,7 @@ RUN chmod 0755 /usr/local/bin/npm \
     && rm -f /run/qits-node/artifacts.env \
     && { [ "$(QITS_DOMAIN=t.example QITS_TOKEN=t npm config get registry)" = "https://mirror.qits.t.example/npm/npmjs/" ] \
          && [ "$(QITS_DOMAIN=t.example QITS_TOKEN=t npm config get @qits:registry)" = "https://registry.qits.t.example/artifacts/npm/npm/" ] \
+         && [ "$(QITS_DOMAIN=t.example QITS_TOKEN=t npm config get replace-registry-host)" = npmjs ] \
          || { echo "npm shim: no artifacts.env changed the derived registries" >&2; exit 1; }; } \
     && mkdir -p /run/qits-node && : > /run/qits-node/artifacts.env \
     && { [ "$(QITS_DOMAIN=t.example QITS_TOKEN=t npm config get registry)" = "https://mirror.qits.t.example/npm/npmjs/" ] \
@@ -608,6 +609,16 @@ RUN chmod 0755 /usr/local/bin/npm \
     && { [ "$(QITS_DOMAIN=t.example QITS_TOKEN=t npm config get registry)" = "http://10.0.0.5:47380/artifacts/mirror/npm/npmjs/" ] \
          && [ "$(QITS_DOMAIN=t.example QITS_TOKEN=t npm config get @qits:registry)" = "http://10.0.0.5:47380/artifacts/registry/artifacts/npm/npm/" ] \
          || { echo "npm shim: artifacts.env did not override both registries" >&2; exit 1; }; } \
+    # qits-3294: a routed default registry swaps every lockfile tarball host onto it, so `npm ci`
+    # reads through the node mirror; only the proxy URL being routed turns it on.
+    && { [ "$(QITS_DOMAIN=t.example QITS_TOKEN=t npm config get replace-registry-host)" = always ] \
+         || { echo "npm shim: a routed lease did not set replace-registry-host=always (qits-3294)" >&2; exit 1; }; } \
+    && printf 'QITS_NODE_NPM_REGISTRY_URL=http://10.0.0.5:47380/artifacts/registry/artifacts/npm/npm/\n' \
+         > /run/qits-node/artifacts.env \
+    && { [ "$(QITS_DOMAIN=t.example QITS_TOKEN=t npm config get replace-registry-host)" = npmjs ] \
+         || { echo "npm shim: replace-registry-host changed without a routed proxy registry (qits-3294)" >&2; exit 1; }; } \
+    && printf 'QITS_NODE_NPM_PROXY_URL=http://10.0.0.5:47380/artifacts/mirror/npm/npmjs/\nQITS_NODE_NPM_REGISTRY_URL=http://10.0.0.5:47380/artifacts/registry/artifacts/npm/npm/\n' \
+         > /run/qits-node/artifacts.env \
     # npm matches noproxy by host, never by CIDR, so the routed shim must name the gateway itself
     # or npm sends the node mirror through the egress proxy (qits-3004 verification).
     && { NO_PROXY=localhost,192.168.0.0/16 QITS_DOMAIN=t.example QITS_TOKEN=t npm config get noproxy | grep -qx 'localhost,192.168.0.0/16,10.0.0.5,10.0.0.5' \
