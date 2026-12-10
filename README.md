@@ -90,8 +90,8 @@ including why it sits last.
 Both inert until qits-workspaces injects `QITS_TOKEN` — a runner-placed workspace container's own
 opaque `qits_tok_` token, and an admin or editor workspace container's too, even though those stay
 DIRECT-placed on qits-containers. They answer straight from it and never mint: there is nothing to
-mint, since `QITS_TOKEN` already works as a bearer — presented to the public edge, it is
-introspected there and a short `qits-platform` JWT is forwarded on to the service behind.
+mint, since `QITS_TOKEN` already works as a bearer — presented to a service, its own ingress gate
+introspects it at idp and hands the routes a short `qits-platform` JWT.
 
 - `qits-git-credential` — git's credential helper, answering the injected githost authority with
   `username=oauth2` and the token as `password=` (and nothing else: a checkout can name arbitrary
@@ -125,7 +125,7 @@ profile below. A value that is absent, or set empty, leaves the platform address
 one that is there replaces only the registry it names. The `_authToken` keys are unaffected either
 way: they stay keyed to the platform hostnames, which is what makes them harmless when routed (npm
 only ever sends a host's key to that host), and the node mirror gateway gets no key of its own — it
-sits on the lease network, not the public edge, and needs none.
+sits on the lease network, not on a platform host, and needs none.
 
 Plus `/etc/profile.d/qits-workspace.sh` for every login shell: a passwd entry for the arbitrary uid,
 and the Maven settings that send the `qits-maven` repository to
