@@ -646,97 +646,98 @@ RUN chmod 0755 /usr/local/bin/npm \
 # workspace, editor, project-agent — is built FROM this image, which is the whole reason the binary
 # belongs in the base rather than in three consuming Dockerfiles that would each pin it separately.
 #
-# THE BINARY ARRIVES WITH THE BUILD CONTEXT; THIS FILE ONLY COPIES IT. That is the part worth
-# reading twice, because the obvious recipe — a `curl` or `npm install` here, like the Claude Code,
-# Kimi and jdtls layers above — cannot work. Those three dial the OPEN INTERNET, and buildkitd can
-# reach it; this one would have to dial the PLATFORM, and .config/qits/release.yml says at length
-# that this build dials nothing on the platform: it runs in buildkitd's namespace on qits-net, with
-# no platform credential and no platform address anywhere in the recipe. Fixing that here means
-# a build arg for the store's URL and a secret mount for the credential, and a deliberately hermetic
-# build stops being one — a large change for one 42 MB file.
+# THE BUILD FETCHES THE BINARY ITSELF, THROUGH THE NODE MIRROR, WITH NO CREDENTIAL (qits-3748). It
+# used to arrive with the build context: a CI step holding the run's own QITS_TOKEN curled it into
+# the context and passed the version as a build arg, and this file only COPYed it. qits-release
+# (the release flow since the qits-3381 cutover, 2026-12-11) has no such step to give it. An image
+# there is built by a platform-owned IMAGE_BUILD lease of qits-system: the context is the checked-out
+# worktree as it is, the build args are the platform's, and no step of the repository's ever holds a
+# token (qits-release-service docs/release-dsl.md, "Image builds"). The first post-cutover release
+# failed at `COPY qits` with `"/qits": not found`.
 #
-# That store is also gated, mostly. Measured 2026-09-14 against dev-qits-artifacts:8080:
-# `GET /artifacts/api/repositories/daemons/daemons` answers 401 with no token, 200 with a
-# `qits-platform` bearer, and 401 for HTTP basic; the single download URL the recipes use answered
-# 200 anonymously on the same day, and they send the bearer regardless — the reasoning is beside
-# the fetch, in both of them.
+# What that lease DOES pass is the node mirror's address, as the build arg QITS_MAVEN_REPOSITORY_URL
+# (`http://<gateway>:47380/artifacts/registry/artifacts/maven/maven`, qits-system-runner's
+# SlotPolicy.imageBuildWrapper; the Go services' Dockerfiles read GOPROXY the same way). The node
+# mirror forwards everything under /artifacts/registry/ to qits-artifacts with its OWN bearer, so the
+# daemons store answers this RUN without the build holding any credential at all. That is the
+# opposite trade from the one this block used to defend — a hermetic build fed by a step with a
+# token — and the platform made it: a step with a token no longer exists to feed it.
 #
-# The CI STEP container already holds both halves — qits-ci injects the run's own QITS_TOKEN into
-# every step, and the recipe derives the artifacts store's address itself from QITS_DOMAIN
-# (qits-731; `wohlben.eu` where it is not injected) — so the STEP presents that bearer and fetches
-# the file, and `buildctl build --local context=.` sends it up with everything else. Both recipes
-# carry that fetch, byte for byte identical, exactly as their buildctl lines already are.
+# THE VERSION IS READ OUT OF pom.xml, HERE, AND NOWHERE ELSE. It is a maven property pin —
+# `qits.platform-access-cli-binary.version`, on a dependency of
+# `eu.wohlben.qits:qits-platform-access-cli-binary` — and the pom is bind-mounted into the RUN rather
+# than COPYed, so it adds no layer and still keys the cache: the RUN reruns exactly when the pom
+# changes. There is no `ARG QITS_CLI_VERSION` any more: IMAGE_BUILD passes no build arg of the
+# repository's, and a second channel for one string is the drift this file was rewritten to end.
 #
-# THE VERSION IS NOT IN THIS FILE. It is a maven property pin — `qits.platform-access-cli-binary.version`
-# in this repository's `pom.xml`, on a dependency of `eu.wohlben.qits:qits-platform-access-cli-binary`
-# — and the `ARG` below has NO DEFAULT: both recipes read the property out of the pom, fetch that
-# version from the daemons store, and pass it in with `--opt build-arg:QITS_CLI_VERSION=`. One source
-# of truth, so the pin and the fetch cannot drift; a default here would be a second one, and two
-# strings that must agree eventually do not.
-#
-# WHY IT MOVED OUT OF THIS FILE, since the `ARG` was the more obvious home and held it for months.
-# Nothing bumped it and nothing kept it alive. qits-platform-maintenance DOES read this Dockerfile —
-# its DockerParser walks ARG lines — but the ARG arm only records a value shaped like an image
-# reference, and a bare version has no slash in it; DockerParserTest says it outright, "a plain
-# version names no image". So the line was discarded before it was ever a pin, and no bump commit ever
-# touched it. Meanwhile the daemons store collects at `window=P0D` behind RELEASES_KEPT=2 and files
-# pins for maven, npm and docker only, so nothing held the pinned version back either: the second
-# qits-platform-access-cli release after a pin evicted it. The pin rotted on a clock, twice in three
-# days (10599c6, 2d2ddd6), each time as `curl: (22) ... 404` out of the recipe that prepares this
-# build's context. A maven property pin is both halves at once and needed no new machinery anywhere:
-# PomParser records it, the bump step's maven arm edits it on a maintenance/* branch, this
-# repository's release request gates the move, and the GC keeps the binary because a released maven
-# pin names it. pom.xml carries the argument in full. Ticket d0b1965f.
+# WHY IT IS A POM PIN AND NOT AN ARG DEFAULT, since the `ARG` was the more obvious home and held it
+# for months. Nothing bumped it and nothing kept it alive. qits-platform-maintenance DOES read this
+# Dockerfile — its DockerParser walks ARG lines — but the ARG arm only records a value shaped like an
+# image reference, and a bare version has no slash in it; DockerParserTest says it outright, "a plain
+# version names no image". Meanwhile the daemons store collects at `window=P0D` behind
+# RELEASES_KEPT=2 and files pins for maven, npm and docker only, so nothing held the pinned version
+# back either: the second qits-platform-access-cli release after a pin evicted it, twice in three days
+# (10599c6, 2d2ddd6). A maven property pin is both halves at once: PomParser records it, the bump
+# step's maven arm edits it on a maintenance/* branch, this repository's release request gates the
+# move, and the GC keeps the binary because a released maven pin names it. pom.xml carries the
+# argument in full. Ticket d0b1965f.
 #
 # PINNED INTO THE IMAGE, NOT DOWNLOADED AT CONTAINER START — the decision, and it matches ticket
 # ead74408's direction for CI: a container runs the version its image was built with, and it starts
 # with no download, no store to be reachable and no latest-version lookup to answer differently on
-# two consecutive container creations. Moving the pin is one line in `pom.xml` and a release of this
-# repository, with the consuming images taking the new base — and in normal work nobody moves it by
-# hand at all, because the maintenance pipeline does.
+# two consecutive container creations.
 #
-# IT SITS AT THE FOOT OF THE FILE, NOT BESIDE ITS TWO ANCESTORS ABOVE, AND THAT IS DELIBERATE. A
-# `COPY` is cache-keyed on the file's content, so every layer BELOW it rebuilds when the pin moves.
-# Beside the helpers it would sit above the JDK, node, the docker client, the Playwright Chromium,
-# Claude Code, Kimi and jdtls — so bumping the CLI would re-assemble ~3.4 GB of toolchain from the
-# network, on a pipeline that budgets two hours precisely because it expects that work to be cache
-# hits. Here, a bump costs one layer. The comment on the helper block above is the pointer that keeps
-# the two readable as one subject.
+# IT SITS AT THE FOOT OF THE FILE, AND THAT IS DELIBERATE. A layer is cache-keyed on its inputs, so
+# every layer BELOW this one rebuilds when the pin moves. Higher up it would sit above the JDK, node,
+# the docker client, the Playwright Chromium, Claude Code, Kimi and jdtls — so bumping the CLI would
+# re-assemble ~3.4 GB of toolchain from the network. Here, a bump costs one layer.
 #
-# A HAND-RUN `docker build` MUST FETCH THE FILE INTO THIS DIRECTORY FIRST AND PASS THE ARG —
-# README.md gives the exact curl, bearer and `--build-arg` line. Without the file the COPY fails
-# outright, and without the arg the RUN below does; both are the right place to find out.
-ARG QITS_CLI_VERSION
-COPY qits /usr/local/bin/qits
-RUN chmod 0755 /usr/local/bin/qits \
-    # A download is the step that goes wrong QUIETLY: a truncated body, an error page the store
-    # answered 200 with, a binary built for the other architecture. Run it once, here, so a bad fetch
-    # breaks THIS BUILD rather than every agent container that ever starts from the image — `--help`
-    # is the cheapest invocation that still has to load and start the whole picocli command surface.
+# A HAND-RUN `docker build` has no node mirror: it passes a bearer as the secret `qits_token`, and
+# the RUN sends it to the public store (README.md, "Building by hand"). The secret is optional and the
+# release flow passes none; the bearer goes to curl on stdin, so it is on no command line and in no
+# layer.
+ARG QITS_DOMAIN
+ARG QITS_MAVEN_REPOSITORY_URL
+RUN --mount=type=bind,source=pom.xml,target=/tmp/qits-cli-pin/pom.xml \
+    --mount=type=secret,id=qits_token \
+    set -eu; \
+    # One property element, whole, on one line — the shape qits-platform-maintenance's bump step
+    # insists on when it edits this same line, so a pom this expression cannot read is a pom the
+    # bump cannot write either.
+    version=$(sed -nE 's#^[[:space:]]*<qits\.platform-access-cli-binary\.version>(.+)</qits\.platform-access-cli-binary\.version>[[:space:]]*$#\1#p' /tmp/qits-cli-pin/pom.xml); \
+    case "$version" in \
+      '') echo "pom.xml declares no <qits.platform-access-cli-binary.version>; the image pins no qits CLI" >&2; exit 1 ;; \
+      *[!A-Za-z0-9._+-]*) echo "pom.xml's qits CLI pin '$version' is not a version" >&2; exit 1 ;; \
+    esac; \
+    registry=${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.${QITS_DOMAIN:?no QITS_DOMAIN}/artifacts/maven/maven}; \
+    case "$registry" in \
+      */artifacts/maven/maven) ;; \
+      *) echo "QITS_MAVEN_REPOSITORY_URL ($registry) does not end in /artifacts/maven/maven; the daemons store cannot be derived from it" >&2; exit 1 ;; \
+    esac; \
+    # THE FILE IS CALLED `qits` BECAUSE THAT IS WHAT THE IMAGE PUTS ON $PATH. The ARTIFACT it comes
+    # from is `qits-platform-access-cli`; the two names differ on purpose.
+    url="${registry%/artifacts/maven/maven}/artifacts/daemons/qits-platform-access-cli/$version"; \
+    echo "fetching the qits CLI $version from $url" >&2; \
+    if [ -s /run/secrets/qits_token ]; then \
+      printf 'Authorization: Bearer %s\n' "$(cat /run/secrets/qits_token)" \
+        | curl -fsSL --retry 3 --retry-delay 3 -H @- -o /usr/local/bin/qits "$url"; \
+    else \
+      curl -fsSL --retry 3 --retry-delay 3 -o /usr/local/bin/qits "$url"; \
+    fi \
+      || { echo "could not fetch eu.wohlben.qits:qits-platform-access-cli $version from the daemons store: a 404 is a pin the store no longer holds, a 401 a build with neither the node mirror nor a qits_token secret" >&2; exit 1; }; \
+    chmod 0755 /usr/local/bin/qits; \
+    # A download is the step that goes wrong QUIETLY: a truncated body, an error page answered 200, a
+    # binary built for the other architecture. Run it once, here, so a bad fetch breaks THIS BUILD
+    # rather than every agent container that ever starts from the image — `--help` is the cheapest
+    # invocation that still has to load and start the whole picocli command surface.
     #
-    # The version is NOT asserted out of the binary, and that is a finding rather than an oversight:
-    # the CLI takes picocli's `mixinStandardHelpOptions` with no `versionProvider` (AccessCli.java,
-    # read 2026-09-14), so `qits --version` prints NOTHING and exits 0 — measured on the pinned
-    # binary the same day, zero bytes of output, and in this image's environment not even that (the
-    # QUARKUS_ANALYTICS_DISABLED set above makes it emit one unrelated Quarkus warning instead). A
-    # check against it would assert nothing at all, which is worse than no check because it reads
-    # like one. The build arg is therefore the only statement of which version this image ships, and
-    # recording it in a file is what makes it answerable from INSIDE a container: a LABEL needs a
-    # docker daemon and a caller that knows its own container id, which is the same reasoning as
-    # /etc/qits-renderer-provenance above.
-    #
-    # WHICH IS EXACTLY WHY AN UNPASSED ARG HAS TO BREAK THE BUILD. An `ARG` with no default expands
-    # to the empty string — silently, like every other unset shell variable — so without this guard a
-    # builder that forgot `--build-arg` would produce a perfectly working image whose one statement
-    # about its own CLI reads `qits=`. That is worse than a missing file: the COPY above fails loudly
-    # when the binary is absent, while an empty version is a wrong answer given confidently to
-    # everything that reads /etc/qits-cli-version afterwards. The recipes read the version out of
-    # pom.xml and pass it; a hand-run build passes it the same way (README.md).
-    && { [ -n "${QITS_CLI_VERSION}" ] || { \
-         echo "QITS_CLI_VERSION was not passed: build with --build-arg QITS_CLI_VERSION=<pom.xml's qits.platform-access-cli-binary.version>" >&2; \
-         exit 1; }; } \
-    && /usr/local/bin/qits --help >/dev/null \
-    && echo "qits=${QITS_CLI_VERSION}" > /etc/qits-cli-version
+    # The version is NOT asserted out of the binary: the CLI takes picocli's
+    # `mixinStandardHelpOptions` with no `versionProvider`, so `qits --version` prints NOTHING and
+    # exits 0 (measured 2026-09-14). The pom's pin is therefore the only statement of which version
+    # this image ships, and recording it in a file is what makes it answerable from INSIDE a
+    # container, as /etc/qits-renderer-provenance does for the renderer.
+    /usr/local/bin/qits --help >/dev/null; \
+    echo "qits=$version" > /etc/qits-cli-version
 
 # PLATFORM TRUST ANCHORS (epic qits-2524). node-browser-base ships qits-trust-layout and
 # qits-trust-init and has already pointed the system bundle at /etc/ssl/qits/ca-bundle.pem; it had no
@@ -789,8 +790,8 @@ RUN bad="$(find / -xdev \( -uid +65535 -o -gid +65535 \) -print 2>/dev/null | he
         exit 1; \
     fi
 
-# THE CHECK TARGET (qits-2657), built by both release recipes before the image itself and exported
-# nowhere: test-egress-hook.sh --installed runs the real qits-trust-init and /etc/qits/init.d with a
+# THE CHECK TARGET (qits-2657), exported nowhere and built by every build of the image (below):
+# test-egress-hook.sh --installed runs the real qits-trust-init and /etc/qits/init.d with a
 # stub `qits` first on PATH, as `nobody` because a container's daemon need not be root. It also fails
 # when the base predates hook sourcing or the pinned CLI lacks `egress forward` (see the label above).
 #
@@ -801,8 +802,12 @@ COPY test-go-profile.sh /tmp/test-go-profile.sh
 RUN sh /tmp/test-go-profile.sh
 COPY test-egress-hook.sh /tmp/test-egress-hook.sh
 USER nobody
-RUN sh /tmp/test-egress-hook.sh --installed
+RUN sh /tmp/test-egress-hook.sh --installed && : > /tmp/qits-checked
 
-# THE IMAGE IS THE LAST STAGE: a build that names no target gets workspace-base itself, and BuildKit
-# never builds `check` for it.
+# THE IMAGE IS THE LAST STAGE: a build that names no target gets workspace-base itself. It used to
+# leave `check` unbuilt, and the release recipes built `--opt target=check` first. qits-release's
+# IMAGE_BUILD lease builds one target, the default, so the image now depends on `check` itself
+# (qits-3748): the bind mount below makes BuildKit build that stage, and fail this build when it
+# fails, while the RUN writes nothing, so the image is workspace-base unchanged.
 FROM workspace-base
+RUN --mount=type=bind,from=check,source=/tmp/qits-checked,target=/tmp/qits-checked true

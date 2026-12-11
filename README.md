@@ -75,15 +75,18 @@ the new base. That is the same path every other pin here travels, and it is the 
 it rotted on a clock and killed the release pipeline with a 404 twice in three days. `pom.xml`'s
 comment and the `Dockerfile` block at the foot of the file carry the argument.
 
-The binary is **not fetched by the Dockerfile**. This build dials nothing on the platform, and the
-artifacts store is not anonymous, so the CI **step** container — which holds the run's own
-`QITS_TOKEN` and the store's address — fetches the file into the build context and the Dockerfile only `COPY`s it.
-Both recipes in `.config/qits/release.yml` carry that fetch, byte for byte identical; both read the
-version out of the pom property and pass it to buildctl as `--opt build-arg:QITS_CLI_VERSION=`, and
-both run `./mvnw -B -ntp verify` first, which resolves the pinned jar and does nothing else — so a pin
-the maven registry no longer holds fails there, naming the coordinate, rather than as a bare 404 from
-the `curl` much later. The `Dockerfile` block at the foot of the file has the full reasoning,
-including why it sits last.
+**The Dockerfile fetches the binary itself** (qits-3748). It reads the pin out of `pom.xml`, bind-mounted
+into the RUN at the foot of the file, and fetches that version from the daemons store through the
+node mirror: qits-release's image build passes the mirror's address as the build arg
+`QITS_MAVEN_REPOSITORY_URL`, and the mirror answers the store with its own bearer, so the build
+holds no credential. It used to be the other way round — a CI step with the run's `QITS_TOKEN`
+fetched the file into the build context and passed the version as a build arg — but qits-release
+builds the image in a platform-owned lease from the worktree as it is, with no step of the
+repository's in between and no token anywhere in reach, so nothing can prepare a context any more.
+`.config/qits/release-steps.yml` checks the pin before the build, with a HEAD on the maven registry
+and on the daemons store, so a pin either store no longer holds fails there, naming the coordinate,
+rather than at the foot of an hour of toolchain. The `Dockerfile` block at the foot of the file has
+the full reasoning, including why it sits last.
 
 ### Two shell helpers, older than the CLI and not retired by it
 
@@ -230,8 +233,8 @@ it as `QITS_TRUST_ANCHORS` so the real `qits-trust-init` populates `anchors.pem`
 container start would; the missing/empty cases run with no anchor at all, or with the anchor that an
 earlier case's `QITS_TRUST_ANCHORS` populated now reset back to empty by `qits-trust-init`'s own
 `reset_public` — the same way a plain start without the variable always resets it. The Dockerfile's
-`check` target runs it with `--installed` as `nobody`, and both release recipes build that target
-before the image. In installed mode it also fails when the base's `qits-trust-init` sources no hooks
+`check` target runs it with `--installed` as `nobody`, and the image's last stage depends on that
+target, so every build of the image builds it first (qits-3748). In installed mode it also fails when the base's `qits-trust-init` sources no hooks
 (`BROWSER_BASE` older than node-browser-base 2026.1125.234117) or the pinned CLI has no
 `egress forward` (older than qits-platform-access-cli 2026.1126.33114). To run it without docker,
 against a checkout of qits-build-images-oci (needs bash, python3, setsid, openssl and a free port
@@ -241,28 +244,17 @@ against a checkout of qits-build-images-oci (needs bash, python3, setsid, openss
 
 ## Building by hand
 
-**Fetch the `qits` binary into the context first**, or the `COPY` fails: the Dockerfile expects the
-file the CI step puts there, and nothing inside the build can fetch it — the builder holds no
-platform credential and the recipe hands it no platform address. With a `qits-platform` bearer in
-`$token`:
+Outside a release there is no node mirror to answer the daemons store, so **give the build a bearer**
+as the secret `qits_token`; the Dockerfile sends it to the public store, on stdin to curl, so it is on
+no command line and in no layer. With a `qits-platform` bearer in `$QITS_TOKEN`:
 
-    version=$(sed -nE 's#^[[:space:]]*<qits\.platform-access-cli-binary\.version>(.+)</qits\.platform-access-cli-binary\.version>[[:space:]]*$#\1#p' pom.xml)
-    qits_domain=${QITS_DOMAIN:-wohlben.eu}
-    curl -fsSL -H "Authorization: Bearer $token" \
-      -o qits "https://registry.qits.$qits_domain/artifacts/daemons/qits-platform-access-cli/$version"
+    DOCKER_BUILDKIT=1 docker build --secret id=qits_token,env=QITS_TOKEN -t qits/workspace-base:latest .
 
-    docker build --build-arg QITS_CLI_VERSION="$version" -t qits/workspace-base:latest .
-
-**The `--build-arg` is not optional.** `ARG QITS_CLI_VERSION` carries no default — the pom is the one
-source of truth — and the build refuses an empty one rather than writing `qits=` into
-`/etc/qits-cli-version`. That is the same expression the recipes use; the pom is read with `sed`
-rather than with maven because the step image has no JDK in it.
-
-That download URL answered 200 without a token when it was last measured (2026-09-14) and its
-neighbour — the daemon list API — answered 401, so send the bearer and do not build a habit on the
-open door. Inside a step container the recipes send the run's own `$QITS_TOKEN`; from your own
-machine, `qits login` with an already-installed CLI is the easier road. The fetched file is
-gitignored, so it never lands in a commit.
+Inside a node-routed container you can point the build at the node mirror instead, as a release does:
+`--build-arg QITS_MAVEN_REPOSITORY_URL="$QITS_NODE_MAVEN_REPOSITORY_URL"` (from
+`/run/qits-node/artifacts.env`), and no secret is needed. Without either the fetch answers 401 and the
+build stops there, naming the coordinate. There is no `--build-arg QITS_CLI_VERSION` any more: the
+version is read from `pom.xml` and nowhere else.
 
 Expect a long, network-heavy build — roughly 3.4 GB of image, fetching two apt trees, a JDK, node,
 a Chromium and several CLIs. CI allows two hours for it.
@@ -280,4 +272,5 @@ change is dropping ` AS workspace` from the `FROM`, since the stage is now the w
 therefore produces the same image the platform runs today.
 
 Since qits-2657 the stage is named again, `workspace-base`, only so the `check` target can build on
-it. A build that names no target still gets that stage unchanged.
+it. A build that names no target still gets that stage unchanged; since qits-3748 that build also
+builds `check` first, through a bind mount that writes nothing into the image.
