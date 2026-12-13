@@ -569,7 +569,12 @@ RUN chmod 0644 /etc/qits/jdtls-plugin-customization.ini \
 # and npm's per-host `//<host>/:_authToken` key is the same non-exportable kind of name as the
 # scope's, so the shim carries that too.
 COPY qits-npm-shim.sh /usr/local/bin/npm
-RUN chmod 0755 /usr/local/bin/npm \
+# Every npm call below writes a debug log to $HOME/.npm/_logs, and HOME is /workspace in this image.
+# /workspace must ship empty: a desk's work volume is seeded from it and `git clone` refuses a
+# non-empty target (qits-3767). So npm gets a throwaway HOME for this RUN only.
+RUN export HOME=/tmp/qits-npm-selftest \
+    && mkdir -p "$HOME" \
+    && chmod 0755 /usr/local/bin/npm \
     && ln -s npm /usr/local/bin/npx \
     && bash -n /usr/local/bin/npm \
     # QITS_TOKEN is the only credential the shim carries: assert the commissioned pair's HTTP-Basic
@@ -635,7 +640,8 @@ RUN chmod 0755 /usr/local/bin/npm \
     # needed none; nothing in the registered keys should ever name it.
     && { ! npm config list 2>/dev/null | grep -q '10\.0\.0\.5.*_authToken' \
          || { echo "npm shim: an _authToken key was added for the node mirror gateway" >&2; exit 1; }; } \
-    && rm -rf /run/qits-node
+    && rm -rf /run/qits-node \
+    && rm -rf /tmp/qits-npm-selftest
 
 # ---- the qits CLI, on PATH in every agent container ------------------------------------------
 # `qits` is the platform's own command line, and it is the thing an agent should reach for before
@@ -789,6 +795,18 @@ RUN bad="$(find / -xdev \( -uid +65535 -o -gid +65535 \) -print 2>/dev/null | he
         echo "$bad" >&2; \
         exit 1; \
     fi
+
+# Guard of last resort, like the one above: /workspace must ship empty and world-writable. The
+# runner mounts a desk's work volume there without nocopy, so Docker seeds a fresh volume from the
+# image's /workspace, and the projects daemon's `git clone <url> /workspace` refuses a non-empty
+# target (qits-3767: npm self-tests under HOME=/workspace left a root-owned .npm).
+RUN if [ -n "$(ls -A /workspace)" ]; then \
+        echo "/workspace must ship empty: a desk's work volume is seeded from it and git clone refuses a non-empty target (qits-3767):" >&2; \
+        ls -la /workspace >&2; \
+        exit 1; \
+    fi \
+    && [ "$(stat -c %a /workspace)" = 777 ] \
+    || { echo "/workspace must stay mode 0777 (qits-3767), is $(stat -c %a /workspace)" >&2; exit 1; }
 
 # THE CHECK TARGET (qits-2657), exported nowhere and built by every build of the image (below):
 # test-egress-hook.sh --installed runs the real qits-trust-init and /etc/qits/init.d with a
