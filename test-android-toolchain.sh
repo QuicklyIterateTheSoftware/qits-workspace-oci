@@ -17,7 +17,11 @@ esac
 [ "$(readlink -f /opt/jdk-21/lib/security/cacerts)" = /etc/ssl/qits/java-cacerts ] \
   || fail "/opt/jdk-21's cacerts does not resolve to /etc/ssl/qits/java-cacerts"
 
-out="$(JAVA_HOME=/opt/jdk-21 gradle --version 2>&1)" || fail "gradle --version failed: $(echo "$out" | tail -3 | tr '\n' ' ')"
+# `nobody` has no home (HOME=/nonexistent), so Gradle gets a user home of its own for this check.
+gradle_home="$(mktemp -d)"
+out="$(JAVA_HOME=/opt/jdk-21 GRADLE_USER_HOME="$gradle_home" gradle --version 2>&1)" \
+  || fail "gradle --version failed: $(echo "$out" | head -8 | tr '\n' ' ')"
+rm -rf "$gradle_home"
 # Outside a module `gomobile version` cannot name its own version, but it still answers.
 gomobile version 2>&1 | grep -q '^gomobile version' || fail "gomobile version does not answer"
 command -v gobind >/dev/null 2>&1 || fail "gobind is missing"
