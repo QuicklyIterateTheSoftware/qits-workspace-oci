@@ -32,6 +32,112 @@
 # default can read it; the release recipes pass `--opt build-arg:QITS_DOMAIN`.
 ARG QITS_DOMAIN=wohlben.eu
 ARG BROWSER_BASE=registry.qits.${QITS_DOMAIN}/qits/build-images/node-browser-base:2026.1218.165027
+
+# The NDK and build-tools versions are read by two stages: the `android` stage installs them and
+# workspace-base points ANDROID_NDK_HOME and PATH (apksigner, zipalign) at them. Declared once,
+# here, and redeclared bare in each stage. Same pins as ci-slot's (qits-build-images-oci).
+ARG ANDROID_NDK_VERSION=30.0.16248370
+ARG ANDROID_BUILD_TOOLS_VERSION=37.0.0
+
+# THE ANDROID LAYER (epic qits-2397, qits-4163): the SDK, Gradle and the JDK 21 that Gradle and AGP
+# run on, built here and copied into workspace-base right after its base apt layer with `COPY --link`, as in
+# ci-slot (qits-build-images-oci, ci-slot/Dockerfile, the source of every pin here). Its
+# layers' digests then depend on this stage alone, so a bump of anything else in this file does not
+# make a slow link re-pull these gigabytes (qits-1809, qits-1650). Everything is pinned by an ARG.
+# They are third-party pins, which the dependency bump never moves (qits-1164): bump them by hand.
+#
+# - JDK 21, Temurin, at /opt/jdk-21. JDK 25 stays the workspace image's JAVA_HOME; Gradle is started with
+#   JAVA_HOME=/opt/jdk-21 by the archetype scripts. The command-line tools' Java programs
+#   (avdmanager, apkanalyzer, lint) run on it here as well.
+# - Gradle, the distribution zip at /opt/gradle. Archetypes run `gradle`, never `./gradlew`, so no
+#   build ever downloads a Gradle from services.gradle.org.
+# - The SDK at /opt/android-sdk: the command-line tools (cmdline-tools/latest), then exactly the
+#   packages below, licenses accepted non-interactively. sdkmanager checks each package against the
+#   checksum in Google's repository manifest. Since cmdline-tools 24.0, `sdkmanager` is a shell
+#   wrapper over the native "Android CLI" (`cmdline-tools/latest/bin/android`, x86_64 ELF): it
+#   unpacks that CLI into $HOME/.android on first use (root's here, removed below; the `build`
+#   user's on first use in a container) and needs no `--licenses` any more (kept for an older pin).
+#   It collects usage data unless given `--no-metrics`, and even `--list_installed` takes a write
+#   lock in /opt/android-sdk/.sdk and reaches dl.google.com, so it runs only here, as root, and
+#   the check target checks the install by its package.xml files instead. build-tools carries
+#   apksigner and zipalign. `platform-tools` has no versioned package path, so it comes at the
+#   newest stable revision when this layer is built.
+#
+# THIS COPY OF ci-slot's STAGE HAS NO EMULATOR AND NO SYSTEM IMAGE: a workspace builds and signs the
+# app but does not run instrumented tests, which need KVM and are CI's. They are the two largest
+# trees, and leaving them out keeps every layer well under the registry's 1 GiB compressed layer cap.
+#
+# arm64: Google publishes no Linux arm64 build of the NDK, platform-tools or build-tools' native
+# tools (aapt2, zipalign) — they are x86_64 ELF only. An arm64 build gets the JDK and Gradle and an
+# empty /opt/android-sdk, and the check target skips the SDK checks there.
+FROM debian:bookworm-slim AS android
+ARG TARGETARCH
+ARG TEMURIN_21_VERSION=21.0.13.1+2
+ARG GRADLE_VERSION=9.9.4
+ARG GRADLE_SHA256=b2e9488498a2495d12f499d55c9a16fc48b1961ef051d384e13276e333de9f9b
+# The command-line tools zip names a build number (17093898 is cmdline-tools 24.0). There is one
+# Linux zip, and the Android CLI inside it is x86_64 only.
+ARG ANDROID_CMDLINE_TOOLS_BUILD=17093898
+ARG ANDROID_CMDLINE_TOOLS_SHA256=c71a5ad028f8cd0ed744b0876beb0007f93d082a7ba3e215685bb2b6420da9d3
+ARG ANDROID_PLATFORM=37.0
+ARG ANDROID_BUILD_TOOLS_VERSION
+ARG ANDROID_NDK_VERSION
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl unzip \
+    && rm -rf /var/lib/apt/lists/*
+RUN set -eu; \
+    case "${TARGETARCH}" in \
+        amd64) jdk_arch=x64; \
+               jdk_sha=bb8a93f9ae6e7a693b2b721e85dbeff26ae1a77447985a8d7afcdd9c7cf6222e ;; \
+        arm64) jdk_arch=aarch64; \
+               jdk_sha=8c72816a6b308842d5ed1f13e5826b69c567da4784f7238d7e800efa71fe54b1 ;; \
+        *) echo "workspace image: no known Temurin 21 asset for TARGETARCH=${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    release=$(echo "${TEMURIN_21_VERSION}" | sed 's/+/%2B/'); \
+    file=$(echo "${TEMURIN_21_VERSION}" | sed 's/+/_/'); \
+    curl -fsSL -o /tmp/jdk.tar.gz \
+        "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-${release}/OpenJDK21U-jdk_${jdk_arch}_linux_hotspot_${file}.tar.gz"; \
+    echo "${jdk_sha}  /tmp/jdk.tar.gz" | sha256sum -c -; \
+    mkdir -p /opt/jdk-21; \
+    tar -xzf /tmp/jdk.tar.gz --strip-components=1 -C /opt/jdk-21; \
+    rm /tmp/jdk.tar.gz; \
+    /opt/jdk-21/bin/java -version
+RUN set -eu; \
+    curl -fsSL -o /tmp/gradle.zip \
+        "https://services.gradle.org/distributions/gradle-${GRADLE_VERSION}-bin.zip"; \
+    echo "${GRADLE_SHA256}  /tmp/gradle.zip" | sha256sum -c -; \
+    unzip -q /tmp/gradle.zip -d /tmp/gradle; \
+    mv "/tmp/gradle/gradle-${GRADLE_VERSION}" /opt/gradle; \
+    rm -rf /tmp/gradle /tmp/gradle.zip
+RUN set -eu; \
+    mkdir -p /opt/android-sdk; \
+    if [ "${TARGETARCH}" != amd64 ]; then \
+        echo "workspace image: no Linux ${TARGETARCH} build of the Android SDK host tools; /opt/android-sdk stays empty" >&2; \
+        mkdir -p /opt/android-sdk-core /opt/android-ndk; \
+        exit 0; \
+    fi; \
+    curl -fsSL -o /tmp/cmdline-tools.zip \
+        "https://dl.google.com/android/repository/commandlinetools-linux-${ANDROID_CMDLINE_TOOLS_BUILD}_latest.zip"; \
+    echo "${ANDROID_CMDLINE_TOOLS_SHA256}  /tmp/cmdline-tools.zip" | sha256sum -c -; \
+    unzip -q /tmp/cmdline-tools.zip -d /tmp/cmdline-tools; \
+    mkdir -p /opt/android-sdk/cmdline-tools; \
+    mv /tmp/cmdline-tools/cmdline-tools /opt/android-sdk/cmdline-tools/latest; \
+    rm -rf /tmp/cmdline-tools /tmp/cmdline-tools.zip; \
+    export JAVA_HOME=/opt/jdk-21; \
+    sdkmanager=/opt/android-sdk/cmdline-tools/latest/bin/sdkmanager; \
+    yes | "$sdkmanager" --sdk_root=/opt/android-sdk --licenses >/dev/null; \
+    "$sdkmanager" --sdk_root=/opt/android-sdk --install \
+        platform-tools \
+        "platforms;android-${ANDROID_PLATFORM}" \
+        "build-tools;${ANDROID_BUILD_TOOLS_VERSION}" \
+        "ndk;${ANDROID_NDK_VERSION}"; \
+    "$sdkmanager" --sdk_root=/opt/android-sdk --list_installed; \
+    rm -rf /opt/android-sdk/.temp /opt/android-sdk/.downloadIntermediates /root/.android; \
+    chmod -R a+rX /opt/android-sdk; \
+    mv /opt/android-sdk/ndk /opt/android-ndk; \
+    mv /opt/android-sdk /opt/android-sdk-core
+
 # The stage is named only so the `check` target at the foot of this file can build on it; a build
 # that names no target gets the last stage, which is this one unchanged.
 FROM ${BROWSER_BASE} AS workspace-base
@@ -75,6 +181,33 @@ RUN apt-get update \
         fd-find \
         skopeo \
     && rm -rf /var/lib/apt/lists/*
+
+# THE ANDROID LAYER (epic qits-2397), right after the base apt layer: the largest and the most
+# rarely moved trees of the image, so they sit low. `--link` makes each COPY a layer of its own
+# whose digest depends only on the `android` stage. The SDK is split into the core SDK and the NDK
+# (and Gradle and JDK 21 are layers of their own) so no single OCI blob passes the registry's 1 GiB
+# compressed layer cap (413) and BuildKit can push, pull and cache each tree independently. The
+# emulator and the system image are not here: ci-slot has them, a workspace does not need them.
+# JDK 21's cacerts joins the trust layout further down, with JDK 25's. JAVA_HOME stays JDK 25.
+COPY --link --from=android /opt/android-sdk-core /opt/android-sdk
+COPY --link --from=android /opt/android-ndk /opt/android-sdk/ndk
+COPY --link --from=android /opt/gradle /opt/gradle
+COPY --link --from=android /opt/jdk-21 /opt/jdk-21
+ARG ANDROID_NDK_VERSION
+ARG ANDROID_BUILD_TOOLS_VERSION
+ENV ANDROID_HOME=/opt/android-sdk \
+    ANDROID_SDK_ROOT=/opt/android-sdk \
+    ANDROID_NDK_HOME=/opt/android-sdk/ndk/${ANDROID_NDK_VERSION}
+ENV PATH="/opt/gradle/bin:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/build-tools/${ANDROID_BUILD_TOOLS_VERSION}:$PATH"
+# The workspace daemon runs every command as `bash -lc`, and Debian's /etc/profile resets PATH in a
+# login shell, so the ENV above reaches only non-login processes. Like go and sqlc, the tools an
+# agent types are linked into /usr/local/bin. On arm64 the SDK trees are empty and only gradle links.
+RUN ln -s /opt/gradle/bin/gradle /usr/local/bin/gradle \
+    && for tool in "cmdline-tools/latest/bin/sdkmanager" "cmdline-tools/latest/bin/avdmanager" \
+            "platform-tools/adb" "build-tools/${ANDROID_BUILD_TOOLS_VERSION}/apksigner" \
+            "build-tools/${ANDROID_BUILD_TOOLS_VERSION}/zipalign"; do \
+         if [ -e "/opt/android-sdk/$tool" ]; then ln -s "/opt/android-sdk/$tool" "/usr/local/bin/$(basename "$tool")"; fi; \
+       done
 
 # Git invokes a credential helper for every HTTP remote it needs credentials for.  This one answers
 # with the workspace's own QITS_TOKEN, and ONLY for the injected qits-githost authority
@@ -390,6 +523,17 @@ RUN arch="$(dpkg --print-architecture)" \
     && rm -rf "${GOPATH}" "${GOCACHE}" \
     && install -d -m 1777 "${GOPATH}" "${GOCACHE}"
 
+# gomobile and gobind (epic qits-2397): `gomobile bind` builds the Go core of the Android app into an
+# .aar and execs gobind for the Java bindings, so both go next to go. Same pseudo-version as ci-slot
+# (golang.org/x/mobile has no tags). No `gomobile init`: with the NDK installed, `gomobile bind`
+# reads ANDROID_NDK_HOME. The build caches are emptied again for any uid, as above.
+ARG GOMOBILE_VERSION=v0.0.0-20261210021432-8278c22f72ca
+RUN GOBIN=/usr/local/bin go install -trimpath \
+        "golang.org/x/mobile/cmd/gomobile@${GOMOBILE_VERSION}" \
+        "golang.org/x/mobile/cmd/gobind@${GOMOBILE_VERSION}" \
+    && rm -rf "${GOPATH}" "${GOCACHE}" \
+    && install -d -m 1777 "${GOPATH}" "${GOCACHE}"
+
 # Mount point for the shared credential volume (qits.workspace.claude-volume, default
 # qits_shared_dot_claude). Agent launches set HOME here so `claude` reads the operator's one-time
 # OAuth login (~/.claude) off the volume — see docker/workspace/agent-login.sh. World-writable so
@@ -402,7 +546,9 @@ RUN mkdir -p /claude-home && chmod 0777 /claude-home
 # (npm_config_store_dir=/caches/pnpm/store) at them — so a dependency downloaded by one build is
 # reused by every other. World-writable for the same reason as /claude-home (empty named volume,
 # arbitrary-uid container).
-RUN mkdir -p /caches/m2 /caches/pnpm/store && chmod -R 0777 /caches
+# /caches/gradle is the Gradle user home's place beside them (epic qits-2397). The image sets no
+# GRADLE_USER_HOME: whoever runs Gradle names it.
+RUN mkdir -p /caches/m2 /caches/pnpm/store /caches/gradle && chmod -R 0777 /caches
 
 # Cloned repositories live here; DockerExecutor execs commands with -w /workspace. The container
 # runs as an arbitrary host uid (--user $(id -u)) with no matching passwd entry, so make /workspace
@@ -749,12 +895,16 @@ RUN --mount=type=bind,source=pom.xml,target=/tmp/qits-cli-pin/pom.xml \
 # qits-trust-init and has already pointed the system bundle at /etc/ssl/qits/ca-bundle.pem; it had no
 # JDK, so the Temurin `cacerts` above is still the JDK's own. Running the layout again, after every
 # apt and JDK layer, links $JAVA_HOME/lib/security/cacerts to /etc/ssl/qits/java-cacerts (and
-# re-links the system bundle if an apt layer rewrote it). The images built on this one start through
+# re-links the system bundle if an apt layer rewrote it). JDK 21 (/opt/jdk-21, Gradle's) is laid
+# out FIRST and JDK 25 second, whose run re-seeds public-cacerts and java-cacerts from its own store,
+# so both cacerts resolve to the one java-cacerts that qits-trust-init rewrites (as in ci-slot). The images built on this one start through
 # qits-trust-init, which fills both from QITS_TRUST_ANCHORS. The check fails the build when the base
 # predates the hook or the JDK store did not get linked.
 RUN test -x /usr/local/bin/qits-trust-layout \
         || { echo "the base image has no qits-trust-layout: BROWSER_BASE predates qits-2524" >&2; exit 1; } \
+    && JAVA_HOME=/opt/jdk-21 /usr/local/bin/qits-trust-layout \
     && /usr/local/bin/qits-trust-layout \
+    && test "$(readlink -f /opt/jdk-21/lib/security/cacerts)" = /etc/ssl/qits/java-cacerts \
     && test "$(readlink /etc/ssl/certs/ca-certificates.crt)" = /etc/ssl/qits/ca-bundle.pem \
     && test "$(readlink -f "$JAVA_HOME/lib/security/cacerts")" = /etc/ssl/qits/java-cacerts \
     && keytool -list -cacerts -storepass changeit >/dev/null
@@ -818,8 +968,12 @@ RUN if [ -n "$(ls -A /workspace)" ]; then \
 FROM workspace-base AS check
 COPY test-go-profile.sh /tmp/test-go-profile.sh
 RUN sh /tmp/test-go-profile.sh
+# test-android-toolchain.sh (epic qits-2397) runs as `nobody`, like the hook check: the toolchain
+# must work for an arbitrary uid, which is why it never calls `sdkmanager --list_installed`.
+COPY test-android-toolchain.sh /tmp/test-android-toolchain.sh
 COPY test-egress-hook.sh /tmp/test-egress-hook.sh
 USER nobody
+RUN sh /tmp/test-android-toolchain.sh
 RUN sh /tmp/test-egress-hook.sh --installed && : > /tmp/qits-checked
 
 # THE IMAGE IS THE LAST STAGE: a build that names no target gets workspace-base itself. It used to

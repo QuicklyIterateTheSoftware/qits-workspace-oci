@@ -176,6 +176,23 @@ https only, so the plain-http node mirror never gets the token. `test-go-profile
 that must see no `Authorization` header. gopls runs below the same login shell and inherits the
 values. The image build itself still installs gopls from proxy.golang.org.
 
+### Android
+
+Epic qits-2397: an agent builds and signs the Android app here. The image carries the same pins as
+ci-slot (qits-build-images-oci, `ci-slot/Dockerfile`), minus the emulator and the system image, which
+need KVM and belong to CI's instrumented tests: Temurin JDK 21 at `/opt/jdk-21` (Gradle's; JAVA_HOME
+stays JDK 25), Gradle 9.9.4 at `/opt/gradle`, the command-line tools 24.0 (build 17093898), platform
+`android-37.0`, build-tools 37.0.0 (apksigner, zipalign), NDK 30.0.16248370 and platform-tools in
+`/opt/android-sdk`, and `gomobile`/`gobind` at the pseudo-version `v0.0.0-20261210021432-8278c22f72ca`.
+Run Gradle as `JAVA_HOME=/opt/jdk-21 gradle ...`; no build downloads a Gradle. The SDK, NDK, Gradle and JDK
+are separate `COPY --link` layers so none passes the registry's 1 GiB layer cap. `gradle`, `sdkmanager`,
+`avdmanager`, `adb`, `apksigner` and `zipalign` are linked into `/usr/local/bin` (a login shell resets
+`PATH`), and `/caches/gradle` is the writable Gradle cache place; the image sets no `GRADLE_USER_HOME`.
+JDK 21's `cacerts` joins the trust layout like JDK 25's. On arm64 Google ships no SDK host tools, so
+only JDK 21, Gradle and gomobile are there. `test-android-toolchain.sh`, run by the `check` target as
+`nobody`, proves it, checking SDK packages by their `package.xml` (`sdkmanager --list_installed` needs a
+root-owned lock and the network).
+
 ### The egress init hook — `/etc/qits/init.d/50-egress.sh`
 
 Epic qits-2525: agents reach outside resources only through qits-egress. `qits-trust-init`, the
