@@ -40,7 +40,7 @@ fi
 # CLI; never an internal address. The public names answer from inside the platform network too.
 qits_domain=${QITS_DOMAIN:-wohlben.eu}
 QITS_MAVEN_REPOSITORY_URL="https://registry.qits.$qits_domain/artifacts/maven/maven"
-QITS_MAVEN_CENTRAL_URL="https://mirror.qits.$qits_domain/mirror/maven/central"
+QITS_MAVEN_CENTRAL_URL="https://registry.qits.$qits_domain/artifacts/maven/central"
 unset qits_domain
 
 # A NODE-ROUTED LEASE (qits-3004) OVERRIDES EITHER ADDRESS. The runner writes
@@ -82,7 +82,7 @@ esac
 # public checksum database knows. Derived from QITS_DOMAIN like the Maven URLs above, and set over
 # whatever the container was created with.
 qits_domain=${QITS_DOMAIN:-wohlben.eu}
-GOPROXY="https://registry.qits.$qits_domain/artifacts/go/go,https://mirror.qits.$qits_domain/mirror/go/golang,off"
+GOPROXY="https://registry.qits.$qits_domain/artifacts/go/go,https://registry.qits.$qits_domain/artifacts/go/golang,off"
 GONOSUMDB="qits.$qits_domain"
 unset qits_domain
 

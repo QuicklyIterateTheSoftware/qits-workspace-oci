@@ -70,9 +70,8 @@
 # `--registry` on the command line still outranks all of this, as npm intends.
 qits_domain=${QITS_DOMAIN:-wohlben.eu}
 qits_hosted="registry.qits.$qits_domain"
-qits_proxy="mirror.qits.$qits_domain"
 qits_registry_url="https://$qits_hosted/artifacts/npm/npm/"
-qits_proxy_url="https://$qits_proxy/npm/npmjs/"
+qits_proxy_url="https://$qits_hosted/artifacts/npm/npmjs/"
 case "${0##*/}" in
   npx) qits_real=/usr/bin/npx ;;
   *) qits_real=/usr/bin/npm ;;
@@ -80,9 +79,8 @@ esac
 set -- "$qits_real" "$@"
 if [ -n "${QITS_TOKEN:-}" ]; then
   set -- "npm_config_//$qits_hosted/:_authToken=$QITS_TOKEN" \
-    "npm_config_//$qits_proxy/:_authToken=$QITS_TOKEN" \
     "npm_config_//$qits_hosted/artifacts/npm/npm/:_authToken=$QITS_TOKEN" \
-    "npm_config_//$qits_proxy/npm/npmjs/:_authToken=$QITS_TOKEN" "$@"
+    "npm_config_//$qits_hosted/artifacts/npm/npmjs/:_authToken=$QITS_TOKEN" "$@"
 fi
 
 # A NODE-ROUTED LEASE (qits-3004) OVERRIDES EITHER REGISTRY with the node mirror's own address,
@@ -125,7 +123,7 @@ fi
 # registry is the node mirror, `replace-registry-host=always` makes npm fetch each one from the
 # DEFAULT registry's host instead — the @qits scope's too, which is why it follows the proxy URL
 # and not the hosted one — keeping the lockfile's own path, which the node mirror answers by that
-# path. Unrouted, npm's own default stays: `always` would send @qits tarballs to mirror.qits.
+# path. Unrouted, npm's own default stays: `always` would send @qits tarballs to the proxy.
 if [ -n "$qits_replace_host" ]; then
   set -- "npm_config_replace_registry_host=$qits_replace_host" "$@"
 fi

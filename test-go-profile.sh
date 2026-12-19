@@ -22,9 +22,9 @@ set -eu
 profile=/etc/profile.d/qits-workspace.sh
 env_dir=/run/qits-node
 env_file=$env_dir/artifacts.env
-platform="https://registry.qits.t.example/artifacts/go/go,https://mirror.qits.t.example/mirror/go/golang,off"
+platform="https://registry.qits.t.example/artifacts/go/go,https://registry.qits.t.example/artifacts/go/golang,off"
 node_gw=10.0.0.5:47380
-node="http://$node_gw/artifacts/registry/artifacts/go/go,http://$node_gw/artifacts/mirror/mirror/go/golang,off"
+node="http://$node_gw/artifacts/registry/artifacts/go/go,http://$node_gw/artifacts/registry/artifacts/go/golang,off"
 tmp=$(mktemp -d)
 server=
 cleanup() {
@@ -75,9 +75,9 @@ got=$(env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$tmp" QITS_DOMAIN=t.example
   bash -c ". $profile; go env GOPROXY GONOSUMDB GOAUTH" | tr '\n' '|')
 [ "$got" = "$node|qits.t.example|/etc/qits/qits-goauth|" ] || fail "go env: got '$got'"
 
-# The GOAUTH command: the two https platform hosts and the bearer, or nothing.
+# The GOAUTH command: the https platform host and the bearer, or nothing.
 got=$(env -i QITS_DOMAIN=t.example QITS_TOKEN=tok /etc/qits/qits-goauth https://registry.qits.t.example/x)
-want=$(printf 'https://registry.qits.t.example\nhttps://mirror.qits.t.example\n\nAuthorization: Bearer tok\n')
+want=$(printf 'https://registry.qits.t.example\n\nAuthorization: Bearer tok\n')
 [ "$got" = "$want" ] || fail "qits-goauth with a token: got '$got'"
 [ -z "$(env -i QITS_DOMAIN=t.example /etc/qits/qits-goauth)" ] || fail "qits-goauth answered without a token"
 [ -z "$(env -i QITS_TOKEN=tok /etc/qits/qits-goauth)" ] || fail "qits-goauth answered without a domain"
@@ -109,7 +109,7 @@ while [ ! -s "$tmp/port" ]; do
   sleep 0.1
 done
 stub=127.0.0.1:$(cat "$tmp/port")
-printf 'QITS_NODE_GOPROXY=http://%s/artifacts/registry/artifacts/go/go,http://%s/artifacts/mirror/mirror/go/golang,off\n' \
+printf 'QITS_NODE_GOPROXY=http://%s/artifacts/registry/artifacts/go/go,http://%s/artifacts/registry/artifacts/go/golang,off\n' \
   "$stub" "$stub" > "$env_file"
 if env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$tmp" QITS_DOMAIN=t.example QITS_TOKEN=tok \
   GOPATH="$tmp/go" GOCACHE="$tmp/go-build" GOTOOLCHAIN=local \
@@ -118,7 +118,7 @@ if env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$tmp" QITS_DOMAIN=t.example QI
 fi
 grep -q '^/artifacts/registry/artifacts/go/go/example.com/qits3356/@v/v1.0.0' "$tmp/requests" \
   || fail "go did not ask the node mirror's hosted path: $(cat "$tmp/requests" "$tmp/go.out")"
-grep -q '^/artifacts/mirror/mirror/go/golang/example.com/qits3356/@v/v1.0.0' "$tmp/requests" \
+grep -q '^/artifacts/registry/artifacts/go/golang/example.com/qits3356/@v/v1.0.0' "$tmp/requests" \
   || fail "go did not fall through to the node mirror's proxy path: $(cat "$tmp/requests")"
 if grep -v ' auth=None$' "$tmp/requests"; then
   fail "go sent a credential to the http node mirror"

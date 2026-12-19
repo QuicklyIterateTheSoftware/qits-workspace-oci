@@ -10,7 +10,7 @@
   carries for its image build does the same job for a CI step.
 
   THE URLS ARE CODE, NOT CONFIGURATION (qits-731): https://registry.qits.<domain>/artifacts/maven/maven
-  and https://mirror.qits.<domain>/mirror/maven/central, with QITS_DOMAIN the platform's one input.
+  and https://registry.qits.<domain>/artifacts/maven/central, with QITS_DOMAIN the platform's one input.
   A settings file cannot compute a string, so the profile script derives both from QITS_DOMAIN and
   exports them as QITS_MAVEN_REPOSITORY_URL and QITS_MAVEN_CENTRAL_URL; nothing is injected.
 

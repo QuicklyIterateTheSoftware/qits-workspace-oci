@@ -639,7 +639,7 @@ RUN chmod 0644 /etc/qits/qits-node-artifacts.sh /etc/qits/maven-settings-token.x
     # key set empty or a junk line must be ignored, and a key that is there must win.
     && rm -f /run/qits-node/artifacts.env \
     && out=$(QITS_DOMAIN=t.example bash -c '. /etc/profile.d/qits-workspace.sh; printf "%s|%s" "$QITS_MAVEN_REPOSITORY_URL" "$QITS_MAVEN_CENTRAL_URL"') \
-    && derived="https://registry.qits.t.example/artifacts/maven/maven|https://mirror.qits.t.example/mirror/maven/central" \
+    && derived="https://registry.qits.t.example/artifacts/maven/maven|https://registry.qits.t.example/artifacts/maven/central" \
     && { [ "$out" = "$derived" ] \
          || { echo "qits-workspace-profile.sh: no artifacts.env changed the derived URLs ($out)" >&2; exit 1; }; } \
     && mkdir -p /run/qits-node && : > /run/qits-node/artifacts.env \
@@ -649,12 +649,12 @@ RUN chmod 0644 /etc/qits/qits-node-artifacts.sh /etc/qits/maven-settings-token.x
     && printf 'JUNK LINE WITH NO EQUALS\n# a comment\nQITS_NODE_MAVEN_REPOSITORY_URL=http://10.0.0.5:47380/artifacts/registry/artifacts/maven/maven\nQITS_NODE_MAVEN_CENTRAL_URL=\n' \
          > /run/qits-node/artifacts.env \
     && out=$(QITS_DOMAIN=t.example bash -c '. /etc/profile.d/qits-workspace.sh; printf "%s|%s" "$QITS_MAVEN_REPOSITORY_URL" "$QITS_MAVEN_CENTRAL_URL"') \
-    && { [ "$out" = "http://10.0.0.5:47380/artifacts/registry/artifacts/maven/maven|https://mirror.qits.t.example/mirror/maven/central" ] \
+    && { [ "$out" = "http://10.0.0.5:47380/artifacts/registry/artifacts/maven/maven|https://registry.qits.t.example/artifacts/maven/central" ] \
          || { echo "qits-workspace-profile.sh: artifacts.env did not override only the repository URL ($out)" >&2; exit 1; }; } \
-    && printf 'QITS_NODE_MAVEN_REPOSITORY_URL=http://10.0.0.5:47380/artifacts/registry/artifacts/maven/maven\nQITS_NODE_MAVEN_CENTRAL_URL=http://10.0.0.5:47380/artifacts/mirror/mirror/maven/central\n' \
+    && printf 'QITS_NODE_MAVEN_REPOSITORY_URL=http://10.0.0.5:47380/artifacts/registry/artifacts/maven/maven\nQITS_NODE_MAVEN_CENTRAL_URL=http://10.0.0.5:47380/artifacts/registry/artifacts/maven/central\n' \
          > /run/qits-node/artifacts.env \
     && out=$(QITS_DOMAIN=t.example bash -c '. /etc/profile.d/qits-workspace.sh; printf "%s|%s" "$QITS_MAVEN_REPOSITORY_URL" "$QITS_MAVEN_CENTRAL_URL"') \
-    && { [ "$out" = "http://10.0.0.5:47380/artifacts/registry/artifacts/maven/maven|http://10.0.0.5:47380/artifacts/mirror/mirror/maven/central" ] \
+    && { [ "$out" = "http://10.0.0.5:47380/artifacts/registry/artifacts/maven/maven|http://10.0.0.5:47380/artifacts/registry/artifacts/maven/central" ] \
          || { echo "qits-workspace-profile.sh: artifacts.env did not override both Maven URLs ($out)" >&2; exit 1; }; } \
     && rm -rf /run/qits-node
 
@@ -711,7 +711,7 @@ RUN chmod 0644 /etc/qits/jdtls-plugin-customization.ini \
 #
 # Both registries are code plus QITS_DOMAIN (qits-731): the @qits scope at
 # https://registry.qits.<domain>/artifacts/npm/npm/ and everything else through the npmjs cache at
-# https://mirror.qits.<domain>/npm/npmjs/. Both hosts want the container's QITS_TOKEN as a bearer,
+# https://registry.qits.<domain>/artifacts/npm/npmjs/. The host wants the container's QITS_TOKEN as a bearer,
 # and npm's per-host `//<host>/:_authToken` key is the same non-exportable kind of name as the
 # scope's, so the shim carries that too.
 COPY qits-npm-shim.sh /usr/local/bin/npm
@@ -730,7 +730,7 @@ RUN export HOME=/tmp/qits-npm-selftest \
     # A host-level _authToken alone loses to a path-level key in a lower layer (qits-1918): assert
     # the shim still carries both registries' path-level keys alongside the host-level ones.
     && { grep -qF '/artifacts/npm/npm/:_authToken=' /usr/local/bin/npm \
-         && grep -qF '/npm/npmjs/:_authToken=' /usr/local/bin/npm \
+         && grep -qF '/artifacts/npm/npmjs/:_authToken=' /usr/local/bin/npm \
          || { echo "npm shim: the path-level _authToken keys are gone (qits-1918)" >&2; exit 1; }; } \
     # The shim must sit AHEAD of the real npm, not behind it: if PATH ever puts /usr/bin first this
     # silently stops applying, and a workspace goes back to resolving @qits from the public
@@ -749,22 +749,22 @@ RUN export HOME=/tmp/qits-npm-selftest \
     # in the shim. Absent or empty must change nothing; a key set empty or a junk line is ignored;
     # a key that is there wins, and only the registry it names.
     && rm -f /run/qits-node/artifacts.env \
-    && { [ "$(QITS_DOMAIN=t.example QITS_TOKEN=t npm config get registry)" = "https://mirror.qits.t.example/npm/npmjs/" ] \
+    && { [ "$(QITS_DOMAIN=t.example QITS_TOKEN=t npm config get registry)" = "https://registry.qits.t.example/artifacts/npm/npmjs/" ] \
          && [ "$(QITS_DOMAIN=t.example QITS_TOKEN=t npm config get @qits:registry)" = "https://registry.qits.t.example/artifacts/npm/npm/" ] \
          && [ "$(QITS_DOMAIN=t.example QITS_TOKEN=t npm config get replace-registry-host)" = npmjs ] \
          || { echo "npm shim: no artifacts.env changed the derived registries" >&2; exit 1; }; } \
     && mkdir -p /run/qits-node && : > /run/qits-node/artifacts.env \
-    && { [ "$(QITS_DOMAIN=t.example QITS_TOKEN=t npm config get registry)" = "https://mirror.qits.t.example/npm/npmjs/" ] \
+    && { [ "$(QITS_DOMAIN=t.example QITS_TOKEN=t npm config get registry)" = "https://registry.qits.t.example/artifacts/npm/npmjs/" ] \
          && [ "$(QITS_DOMAIN=t.example QITS_TOKEN=t npm config get @qits:registry)" = "https://registry.qits.t.example/artifacts/npm/npm/" ] \
          || { echo "npm shim: an empty artifacts.env changed the derived registries" >&2; exit 1; }; } \
-    && printf 'JUNK LINE WITH NO EQUALS\n# a comment\nQITS_NODE_NPM_PROXY_URL=http://10.0.0.5:47380/artifacts/mirror/npm/npmjs/\nQITS_NODE_NPM_REGISTRY_URL=\n' \
+    && printf 'JUNK LINE WITH NO EQUALS\n# a comment\nQITS_NODE_NPM_PROXY_URL=http://10.0.0.5:47380/artifacts/registry/artifacts/npm/npmjs/\nQITS_NODE_NPM_REGISTRY_URL=\n' \
          > /run/qits-node/artifacts.env \
-    && { [ "$(QITS_DOMAIN=t.example QITS_TOKEN=t npm config get registry)" = "http://10.0.0.5:47380/artifacts/mirror/npm/npmjs/" ] \
+    && { [ "$(QITS_DOMAIN=t.example QITS_TOKEN=t npm config get registry)" = "http://10.0.0.5:47380/artifacts/registry/artifacts/npm/npmjs/" ] \
          && [ "$(QITS_DOMAIN=t.example QITS_TOKEN=t npm config get @qits:registry)" = "https://registry.qits.t.example/artifacts/npm/npm/" ] \
          || { echo "npm shim: artifacts.env did not override only the proxy registry" >&2; exit 1; }; } \
-    && printf 'QITS_NODE_NPM_PROXY_URL=http://10.0.0.5:47380/artifacts/mirror/npm/npmjs/\nQITS_NODE_NPM_REGISTRY_URL=http://10.0.0.5:47380/artifacts/registry/artifacts/npm/npm/\n' \
+    && printf 'QITS_NODE_NPM_PROXY_URL=http://10.0.0.5:47380/artifacts/registry/artifacts/npm/npmjs/\nQITS_NODE_NPM_REGISTRY_URL=http://10.0.0.5:47380/artifacts/registry/artifacts/npm/npm/\n' \
          > /run/qits-node/artifacts.env \
-    && { [ "$(QITS_DOMAIN=t.example QITS_TOKEN=t npm config get registry)" = "http://10.0.0.5:47380/artifacts/mirror/npm/npmjs/" ] \
+    && { [ "$(QITS_DOMAIN=t.example QITS_TOKEN=t npm config get registry)" = "http://10.0.0.5:47380/artifacts/registry/artifacts/npm/npmjs/" ] \
          && [ "$(QITS_DOMAIN=t.example QITS_TOKEN=t npm config get @qits:registry)" = "http://10.0.0.5:47380/artifacts/registry/artifacts/npm/npm/" ] \
          || { echo "npm shim: artifacts.env did not override both registries" >&2; exit 1; }; } \
     # qits-3294: a routed default registry swaps every lockfile tarball host onto it, so `npm ci`
@@ -775,7 +775,7 @@ RUN export HOME=/tmp/qits-npm-selftest \
          > /run/qits-node/artifacts.env \
     && { [ "$(QITS_DOMAIN=t.example QITS_TOKEN=t npm config get replace-registry-host)" = npmjs ] \
          || { echo "npm shim: replace-registry-host changed without a routed proxy registry (qits-3294)" >&2; exit 1; }; } \
-    && printf 'QITS_NODE_NPM_PROXY_URL=http://10.0.0.5:47380/artifacts/mirror/npm/npmjs/\nQITS_NODE_NPM_REGISTRY_URL=http://10.0.0.5:47380/artifacts/registry/artifacts/npm/npm/\n' \
+    && printf 'QITS_NODE_NPM_PROXY_URL=http://10.0.0.5:47380/artifacts/registry/artifacts/npm/npmjs/\nQITS_NODE_NPM_REGISTRY_URL=http://10.0.0.5:47380/artifacts/registry/artifacts/npm/npm/\n' \
          > /run/qits-node/artifacts.env \
     # npm matches noproxy by host, never by CIDR, so the routed shim must name the gateway itself
     # or npm sends the node mirror through the egress proxy (qits-3004 verification).
