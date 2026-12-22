@@ -80,7 +80,7 @@ if [ "${1:-}" = --installed ]; then
   if /usr/local/bin/qits egress forward --help 2>/dev/null | grep -q 'Usage: qits egress forward'; then
     pass "the pinned qits CLI has 'egress forward'"
   else
-    fail "the pinned qits CLI ($(cat /etc/qits-cli-version 2>/dev/null)) has no 'egress forward': pom.xml's CLI pin predates it"
+    fail "the pinned qits CLI ($(cat /etc/qits-cli-version 2>/dev/null)) has no 'egress forward': QITS_CLI_IMAGE predates it"
   fi
 else
   init=${1:?usage: test-egress-hook.sh <path to qits-trust-init> | --installed}

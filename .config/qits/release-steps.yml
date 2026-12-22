@@ -1,39 +1,26 @@
 # qits-release's additions to the oci archetype (qits-release-service docs/release-dsl.md).
 #
-# THE PIN IS CHECKED BEFORE THE IMAGE IS BUILT, AND IT IS HERE TO FAIL LOUDLY RATHER THAN TO BUILD
-# ANYTHING. The Dockerfile fetches the qits CLI at its foot, after the whole toolchain; a pin naming
-# a version the platform no longer holds would fail there, an hour of layers in. This step asks both
-# stores the pin has to be alive in — the maven registry (the dependency in pom.xml, which is what
-# qits-platform-maintenance bumps and what the GC files as a reason to keep the binary) and the
-# daemons store (the binary itself) — with a HEAD each, and names the coordinate when one answers
-# no. The two are two stores with two retention policies; neither check stands in for the other.
-#
-# No token: a repository step gets none. QITS_MAVEN_REPOSITORY_URL is the node mirror's address in a
-# routed lease, and the node mirror answers both stores with its own bearer — the same path the
-# Dockerfile's fetch takes.
+# Ask the registry for the pinned qits CLI before the image is built: the Dockerfile copies the CLI
+# after the whole toolchain. No token: a step of a repository gets none. QITS_MAVEN_REPOSITORY_URL is
+# the node mirror's address, and the mirror forwards every registry path with its own bearer.
 dependencies:
   - name: check the qits CLI pin
-    key: ["pom.xml"]
+    key: ["Dockerfile"]
     script: |
-      # One property element, whole, on one line — the shape the bump step writes.
-      version=$(sed -nE 's#^[[:space:]]*<qits\.platform-access-cli-binary\.version>(.+)</qits\.platform-access-cli-binary\.version>[[:space:]]*$#\1#p' pom.xml)
-      case "$version" in
-        '') echo "pom.xml declares no <qits.platform-access-cli-binary.version>; the image pins no qits CLI" >&2; exit 1 ;;
-        *[!A-Za-z0-9._+-]*) echo "pom.xml's qits CLI pin '$version' is not a version" >&2; exit 1 ;;
-      esac
+      # The whole line, in the shape that qits-maintenance bumps.
+      pin=$(sed -nE 's#^ARG QITS_CLI_IMAGE=registry\.qits\.\$\{QITS_DOMAIN\}/([a-z0-9/-]+:[A-Za-z0-9._-]+)$#\1#p' Dockerfile)
+      if [ -z "$pin" ]; then
+        echo "the Dockerfile has no line ARG QITS_CLI_IMAGE=registry.qits.\${QITS_DOMAIN}/<image>:<version>" >&2
+        exit 1
+      fi
       maven=${QITS_MAVEN_REPOSITORY_URL:?this step was told no QITS_MAVEN_REPOSITORY_URL}
       case "$maven" in
         */artifacts/maven/maven) ;;
         *) echo "QITS_MAVEN_REPOSITORY_URL ($maven) does not end in /artifacts/maven/maven" >&2; exit 1 ;;
       esac
-      jar="$maven/eu/wohlben/qits/qits-platform-access-cli-binary/$version/qits-platform-access-cli-binary-$version.pom"
-      binary="${maven%/artifacts/maven/maven}/artifacts/daemons/qits-platform-access-cli/$version"
-      if ! qits_retry curl -fsSI --connect-timeout 10 -o /dev/null "$jar"; then
-        echo "the maven registry holds no eu.wohlben.qits:qits-platform-access-cli-binary:$version ($jar)" >&2
+      manifest="${maven%/artifacts/maven/maven}/v2/${pin%:*}/manifests/${pin##*:}"
+      if ! qits_retry curl -fsSI --connect-timeout 10 -o /dev/null "$manifest"; then
+        echo "the registry holds no $pin ($manifest)" >&2
         exit 1
       fi
-      if ! qits_retry curl -fsSI --connect-timeout 10 -o /dev/null "$binary"; then
-        echo "the daemons store holds no qits-platform-access-cli $version ($binary)" >&2
-        exit 1
-      fi
-      echo "the qits CLI pin $version resolves in the maven registry and the daemons store"
+      echo "the qits CLI pin $pin is in the registry"

@@ -1,8 +1,0 @@
-# The qits CLI binary. The build fetches it itself now (Dockerfile, qits-3748); this line stays so a
-# binary somebody downloads by hand, ~42 MB of a released qits-platform-access-cli artifact, never
-# lands in the history of an image recipe through a `git add -A`.
-/qits
-
-# `./mvnw verify` resolves the CLI pin and writes an empty jar here. Nothing in it is an input to the
-# image.
-target/

@@ -2,19 +2,5 @@ archetype: oci
 artifacts:
   - { type: docker, name: qits/workspace-base, sbom: sbom.json }
 
-# THE ARCHETYPE'S BUILD, AND NOTHING OF THIS REPOSITORY'S AROUND IT (qits-3748). Releases run in
-# qits-release since the qits-3381 cutover (2026-12-11), which reads only `archetype:` (and
-# `contracts:`) here; its own additions live in .config/qits/release-steps.yml. The image is built by
-# a platform-owned IMAGE_BUILD lease from the worktree as it is, with the platform's build args and no
-# token anywhere in reach, so nothing can prepare the build context any more.
-#
-# So the Dockerfile does what the context preparation used to: it reads the qits CLI pin out of
-# pom.xml (`qits.platform-access-cli-binary.version`, the pin qits-platform-maintenance bumps and the
-# store's GC holds back; pom.xml's comment carries the argument, ticket d0b1965f) and fetches that
-# binary from the daemons store through the node mirror, whose own bearer answers the store. The
-# block at the foot of the Dockerfile has the reasoning; release-steps.yml checks the pin early.
-#
-# THE JAVA FLOW'S `release-request:` AND `release:` SLOTS ARE GONE, deliberately. They fetched the
-# binary into the context with the run's $QITS_TOKEN and passed it as a build arg; qits-release never
-# read them (docs/release-dsl.md, "Two files"), and the Java flow that did is drained. Keeping them
-# would leave a second recipe here describing a build nothing runs.
+# The archetype builds the image from the worktree as it is, with the platform's build args and no
+# token. This repository's one addition is in .config/qits/release-steps.yml.

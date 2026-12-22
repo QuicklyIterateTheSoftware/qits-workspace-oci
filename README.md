@@ -44,9 +44,8 @@ Dockerfiles already write.
 
 ### `qits` — the platform's own command line
 
-On PATH as `qits`, **pinned** at the version in `pom.xml`'s `qits.platform-access-cli-binary.version`
-property (also written to `/etc/qits-cli-version`, so a container can answer the question about
-itself; the Dockerfile takes it as a build arg with no default). It is what an agent
+On PATH as `qits`, **pinned** by the tag of `ARG QITS_CLI_IMAGE` in the `Dockerfile` (also written
+to `/etc/qits-cli-version`, so a container can answer the question about itself). It is what an agent
 should reach for first: projects and repositories, tickets, epics, release requests, CI runs and
 their logs, domain events, live telemetry, and `qits artifacts publish` from a CI step.
 
@@ -60,33 +59,14 @@ The version is pinned into the image rather than downloaded when a container sta
 always runs the version its image was built with and starts with no download and no store to be
 reachable.
 
-**The pin is an ordinary maven dependency**, and this repository has a `pom.xml` for no other reason
-— it publishes no jar and compiles nothing. The dependency is
-`eu.wohlben.qits:qits-platform-access-cli-binary` at the property
-`qits.platform-access-cli-binary.version`; that artifact is a handful of strings published by the
-same `qits-platform-access-cli` release that publishes the 42 MB binary, so its version *is* the
-daemons-store coordinate. qits-ci pins it the same way and spells the property identically.
+**The pin is an image**: `qits/qits-platform-access-mcp-service`, the CLI's MCP service, which holds
+the same static program at `/work/qits`. The `Dockerfile` copies it from there. Do not move the pin by
+hand: qits-maintenance bumps it like `BROWSER_BASE`, this repository's release request gates the bump,
+and the registry keeps an image that a release pins. The first tag that works is the CLI's first
+release without Java; an older image has no `/work/qits`.
 
-**Moving the pin** is therefore not something you do: qits-platform-maintenance bumps that line on a
-`maintenance/*` branch like any other internal pin, this repository's own release request gates the
-move, and the consuming images (`qits-workspace-daemon`, the editor and project-agent images) take
-the new base. That is the same path every other pin here travels, and it is the point — as an
-`ARG QITS_CLI_VERSION=` line the pin was bumped by nothing and kept alive in the store by nothing, so
-it rotted on a clock and killed the release pipeline with a 404 twice in three days. `pom.xml`'s
-comment and the `Dockerfile` block at the foot of the file carry the argument.
-
-**The Dockerfile fetches the binary itself** (qits-3748). It reads the pin out of `pom.xml`, bind-mounted
-into the RUN at the foot of the file, and fetches that version from the daemons store through the
-node mirror: qits-release's image build passes the mirror's address as the build arg
-`QITS_MAVEN_REPOSITORY_URL`, and the mirror answers the store with its own bearer, so the build
-holds no credential. It used to be the other way round — a CI step with the run's `QITS_TOKEN`
-fetched the file into the build context and passed the version as a build arg — but qits-release
-builds the image in a platform-owned lease from the worktree as it is, with no step of the
-repository's in between and no token anywhere in reach, so nothing can prepare a context any more.
-`.config/qits/release-steps.yml` checks the pin before the build, with a HEAD on the maven registry
-and on the daemons store, so a pin either store no longer holds fails there, naming the coordinate,
-rather than at the foot of an hour of toolchain. The `Dockerfile` block at the foot of the file has
-the full reasoning, including why it sits last.
+`.config/qits/release-steps.yml` asks the registry for the pinned image before the build, so a missing
+one fails there and not after an hour of toolchain. The build itself compares `qits -V` with the pin.
 
 ### Two shell helpers, older than the CLI and not retired by it
 
@@ -261,17 +241,9 @@ against a checkout of qits-build-images-oci (needs bash, python3, setsid, openss
 
 ## Building by hand
 
-Outside a release there is no node mirror to answer the daemons store, so **give the build a bearer**
-as the secret `qits_token`; the Dockerfile sends it to the public store, on stdin to curl, so it is on
-no command line and in no layer. With a `qits-platform` bearer in `$QITS_TOKEN`:
+Log Docker in to the platform's registry first (`qits registry-login`): two images come from there.
 
-    DOCKER_BUILDKIT=1 docker build --secret id=qits_token,env=QITS_TOKEN -t qits/workspace-base:latest .
-
-Inside a node-routed container you can point the build at the node mirror instead, as a release does:
-`--build-arg QITS_MAVEN_REPOSITORY_URL="$QITS_NODE_MAVEN_REPOSITORY_URL"` (from
-`/run/qits-node/artifacts.env`), and no secret is needed. Without either the fetch answers 401 and the
-build stops there, naming the coordinate. There is no `--build-arg QITS_CLI_VERSION` any more: the
-version is read from `pom.xml` and nowhere else.
+    DOCKER_BUILDKIT=1 docker build -t qits/workspace-base:latest .
 
 Expect a long, network-heavy build — roughly 3.4 GB of image, fetching two apt trees, a JDK, node,
 a Chromium and several CLIs. CI allows two hours for it.

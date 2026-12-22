@@ -1,11 +1,3 @@
 .git
 .config
 README.md
-# The maven reactor exists to pin the qits CLI version. pom.xml itself is NOT ignored: the
-# Dockerfile bind-mounts it into the RUN that reads the pin and fetches the binary (qits-3748).
-# Everything else of the reactor is no input to the image.
-mvnw
-mvnw.cmd
-.mvn
-.qits-maven-settings.xml
-target
