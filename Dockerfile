@@ -31,7 +31,7 @@
 # The platform's public domain (qits-731). Global (declared before the first FROM) so BROWSER_BASE's
 # default can read it; the release recipes pass `--opt build-arg:QITS_DOMAIN`.
 ARG QITS_DOMAIN=wohlben.eu
-ARG BROWSER_BASE=registry.qits.${QITS_DOMAIN}/qits/build-images/node-browser-base:2026.1222.220139
+ARG BROWSER_BASE=registry.qits.${QITS_DOMAIN}/qits/build-images/node-browser-base:2026.1222.224913
 # The `qits` CLI: the image of its MCP service, which holds the same program at /work/qits. This tag
 # is the CLI's version, and /etc/qits-cli-version repeats it. qits-maintenance moves it like the pin
 # above, and the registry keeps an image that a release pins. A tag from before the CLI was a Go
