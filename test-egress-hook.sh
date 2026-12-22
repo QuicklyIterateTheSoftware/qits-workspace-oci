@@ -19,7 +19,10 @@
 #   - no platform trust anchor (qits-2525's live outage: a container started without
 #     QITS_TRUST_ANCHORS, so anchors.pem is missing or 0 bytes): nothing started, nothing exported,
 #     one stderr line, regardless of what the CLI would have answered;
-#   - QITS_EGRESS=off, and no QITS_DOMAIN: nothing started, nothing exported, nothing on stderr.
+#   - QITS_EGRESS=off, and no QITS_DOMAIN: nothing started, nothing exported, nothing on stderr;
+#   - QITS_NETWORK_ACCESS_PROXY (qits-4756): the companion is the https proxy, whatever the CLI, the
+#     anchor, QITS_DOMAIN or QITS_EGRESS say; no forwarder, no plain http proxy, no platform host in
+#     NO_PROXY. One that does not answer costs a stderr line. `off`, or no host:port, exports nothing.
 #
 #   sh test-egress-hook.sh <qits-trust-init>   simulate: that qits-trust-init (a checkout of
 #                                              qits-build-images-oci's trust/qits-trust-init) and the
@@ -139,7 +142,7 @@ start() {
   rm -f "$tmp/pgid"
   setsid -w env -u HTTPS_PROXY -u https_proxy -u HTTP_PROXY -u http_proxy -u NO_PROXY -u no_proxy \
       -u NODE_USE_ENV_PROXY -u QITS_EGRESS_PROXY -u JDK_JAVA_OPTIONS -u QITS_EGRESS -u QITS_DOMAIN \
-      -u QITS_TRUST_ANCHORS ${trustdir:+QITS_TRUST_DIR=$trustdir} \
+      -u QITS_TRUST_ANCHORS -u QITS_NETWORK_ACCESS_PROXY -u MAVEN_ARGS ${trustdir:+QITS_TRUST_DIR=$trustdir} \
       QITS_INIT_HOOK_DIR="$hookdir" PATH="$tmp/bin:$PATH" "$@" \
       sh -c 'echo $$ >"$0"; exec sh "$1" env' "$tmp/pgid" "$init" >"$tmp/out" 2>"$tmp/err"
   if listening; then echo yes >"$tmp/alive"; else echo no >"$tmp/alive"; fi
@@ -147,7 +150,7 @@ start() {
   i=0
   while listening && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
 }
-exported() { grep -E '^(HTTPS_PROXY|https_proxy|HTTP_PROXY|http_proxy|NO_PROXY|no_proxy|NODE_USE_ENV_PROXY|QITS_EGRESS_PROXY|JDK_JAVA_OPTIONS)=' "$tmp/out"; }
+exported() { grep -E '^(HTTPS_PROXY|https_proxy|HTTP_PROXY|http_proxy|NO_PROXY|no_proxy|NODE_USE_ENV_PROXY|QITS_EGRESS_PROXY|JDK_JAVA_OPTIONS|MAVEN_ARGS)=' "$tmp/out"; }
 has_line() { grep -qxF -- "$1" "$2"; }
 lines() { if [ -s "$1" ]; then wc -l <"$1" | tr -d ' '; else echo 0; fi; }
 
@@ -213,7 +216,7 @@ for entry in "qits.$domain" "*.qits.$domain"; do
 done
 if [ "$(lines "$tmp/err")" = 0 ]; then pass "listen: the init is quiet"; else fail "listen: stderr '$(cat "$tmp/err")'"; fi
 if [ "$(cat "$tmp/alive")" = yes ]; then pass "listen: the forwarder outlives the init"; else fail "listen: nothing accepts on 127.0.0.1:3128 once the init exec'd"; fi
-if grep -qE '^(_h|_p|_n|_up|_i|_td)=' "$tmp/out"; then fail "listen: the hook leaked a helper variable"; else pass "listen: no helper variable leaks"; fi
+if grep -qE '^(_h|_p|_n|_up|_i|_td|_c|_ch|_cp)=' "$tmp/out"; then fail "listen: the hook leaked a helper variable"; else pass "listen: no helper variable leaks"; fi
 
 # 2. JDK_JAVA_OPTIONS a creator already set is appended to, not replaced.
 start listen QITS_DOMAIN="$domain" QITS_TRUST_ANCHORS="$anchor_cert" JDK_JAVA_OPTIONS=-Dcreator=1
@@ -265,6 +268,63 @@ if [ -z "$(exported)" ] && ! [ -s "$tmp/argv" ] && [ "$(lines "$tmp/err")" = 0 ]
 else
   fail "no QITS_DOMAIN: exported '$(exported | tr '\n' ' ')', argv '$(tr '\n' ';' <"$tmp/argv")', stderr '$(cat "$tmp/err")'"
 fi
+
+# 7. The network-access companion.
+no_proxy_companion="localhost,127.0.0.1,::1,host.docker.internal,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+# companion_is <name> <host> <port>: the start exported this companion, exactly, and started nothing.
+companion_is() {
+  jvm_companion="-Dhttps.proxyHost=$2 -Dhttps.proxyPort=$3 -Dhttp.nonProxyHosts=localhost|127.*|10.*|172.*|192.168.*|host.docker.internal"
+  printf '%s\n' "HTTPS_PROXY=http://$2:$3" "https_proxy=http://$2:$3" "NO_PROXY=$no_proxy_companion" \
+    "no_proxy=$no_proxy_companion" NODE_USE_ENV_PROXY=1 "JDK_JAVA_OPTIONS=${4:-}$jvm_companion" \
+    "MAVEN_ARGS=${5:-}-Daether.connector.http.useSystemProperties=true" | sort >"$tmp/want"
+  if exported | sort | cmp -s "$tmp/want" -; then pass "$1: exports the companion and no more"; else fail "$1: exported $(exported | sort | diff "$tmp/want" -)"; fi
+  if [ -s "$tmp/argv" ]; then fail "$1: qits was called ($(tr '\n' ';' <"$tmp/argv"))"; else pass "$1: no forwarder"; fi
+  if grep -qE '^(_h|_p|_n|_up|_i|_td|_c|_ch|_cp)=' "$tmp/out"; then fail "$1: the hook leaked a helper variable"; else pass "$1: no helper variable leaks"; fi
+}
+python3 -c '
+import socket, sys
+s = socket.socket()
+s.bind(("127.0.0.1", 0))
+s.listen(16)
+open(sys.argv[1], "w").write(str(s.getsockname()[1]))
+while True:
+    s.accept()[0].close()
+' "$tmp/port" &
+companion_pid=$!
+trap 'kill "$companion_pid" 2>/dev/null; rm -rf "$tmp"' EXIT
+i=0
+while ! [ -s "$tmp/port" ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+port=$(cat "$tmp/port")
+
+start listen QITS_DOMAIN="$domain" QITS_TRUST_ANCHORS="$anchor_cert" QITS_NETWORK_ACCESS_PROXY="http://127.0.0.1:$port/"
+companion_is companion 127.0.0.1 "$port"
+if [ "$(lines "$tmp/err")" = 0 ]; then pass "companion: the init is quiet"; else fail "companion: stderr '$(cat "$tmp/err")'"; fi
+start old QITS_EGRESS=off QITS_NETWORK_ACCESS_PROXY="127.0.0.1:$port" JDK_JAVA_OPTIONS=-Dcreator=1 MAVEN_ARGS=-B
+companion_is "companion, no anchor, no domain, QITS_EGRESS=off" 127.0.0.1 "$port" "-Dcreator=1 " "-B "
+start listen QITS_DOMAIN="$domain" QITS_TRUST_ANCHORS="$anchor_cert" QITS_NETWORK_ACCESS_PROXY=companion.invalid
+companion_is "companion that does not answer" companion.invalid 47813
+if [ "$(lines "$tmp/err")" = 1 ] && grep -q 'does not answer on companion.invalid:47813' "$tmp/err"; then
+  pass "companion that does not answer: one stderr line"
+else
+  fail "companion that does not answer: stderr '$(cat "$tmp/err")'"
+fi
+for bad in http:// 'a b' 'user@host:1' host:port host: '[::1]:47813'; do
+  start listen QITS_NETWORK_ACCESS_PROXY="$bad"
+  if [ -z "$(exported)" ] && [ "$(lines "$tmp/err")" = 1 ] && grep -q 'is not host:port' "$tmp/err"; then
+    pass "companion '$bad': one stderr line, nothing exported"
+  else
+    fail "companion '$bad': exported '$(exported | tr '\n' ' ')', stderr '$(cat "$tmp/err")'"
+  fi
+done
+for off in off OFF ''; do
+  start listen QITS_DOMAIN="$domain" QITS_TRUST_ANCHORS="$anchor_cert" QITS_NETWORK_ACCESS_PROXY="$off"
+  if has_line "QITS_EGRESS_PROXY=127.0.0.1:3128" "$tmp/out" && has_line "NO_PROXY=$no_proxy_list" "$tmp/out" &&
+    has_line "JDK_JAVA_OPTIONS=$jvm" "$tmp/out" && ! grep -q '^MAVEN_ARGS=' "$tmp/out"; then
+    pass "companion '$off': the egress forwarder as ever"
+  else
+    fail "companion '$off': exported '$(exported | tr '\n' ' ')'"
+  fi
+done
 
 if [ "$failures" -gt 0 ]; then
   echo "test-egress-hook: $failures failure(s)" >&2

@@ -38,7 +38,45 @@
 # The loop's stdin, stdout, stderr and fd 3 (qits-trust-init's channel for `export -p`) are detached
 # from the init, so it holds none of the start's descriptors open. The readiness probe is bash's
 # /dev/tcp (bash is installed by this image's Dockerfile; dash has no such thing).
-if [ "${QITS_EGRESS:-on}" != off ] && [ -n "${QITS_DOMAIN:-}" ] && command -v qits >/dev/null 2>&1; then
+#
+# A MACHINE THAT REACHES THE PLATFORM ONLY THROUGH ITS COMPANION (qits-4756) starts the container with
+# QITS_NETWORK_ACCESS_PROXY, the companion's address as the container sees it: [http://]host[:port],
+# port 47813 when none is given, the same name and forms the qits CLI takes. Then the companion is
+# the one https proxy, for the platform's hosts and for all others, and no egress forwarder starts:
+# most clients know one proxy and a list of hosts that go direct, so they cannot send the platform's
+# hosts to one proxy and the rest to another. The companion dials other hosts itself.
+#   - NO_PROXY names loopback and private ranges, NOT the platform's hosts.
+#   - HTTP_PROXY stays out: the companion serves CONNECT only, so plain http goes direct.
+#   - Maven reads the JVM's proxy properties only when MAVEN_ARGS says so.
+#   - It is exported even while the companion does not answer (one stderr line): nothing reaches the
+#     platform without it, and clients connect again once it is up.
+# Unset, empty or `off`: everything below is as if this did not exist.
+_c=${QITS_NETWORK_ACCESS_PROXY:-}
+case "$_c" in [Oo][Ff][Ff]) _c='' ;; esac
+if [ -n "$_c" ]; then
+  _c=${_c#*://}
+  _c=${_c%%/*}
+  _cp=${_c##*:}
+  if [ "$_cp" = "$_c" ]; then _cp=47813; fi
+  _ch=${_c%:*}
+  case "$_ch:$_cp" in
+    :* | *[!A-Za-z0-9.:_-]* | *:*:* | *: | *:*[!0-9]*)
+      echo "qits-egress-hook: QITS_NETWORK_ACCESS_PROXY is not host:port; no proxy for this start" >&2
+      ;;
+    *)
+      if ! timeout 3 bash -c ': <"/dev/tcp/$1/$2"' - "$_ch" "$_cp" >/dev/null 2>&1; then
+        echo "qits-egress-hook: the network-access companion does not answer on $_ch:$_cp; run 'qits network-access up' on the host" >&2
+      fi
+      _p="http://$_ch:$_cp"
+      _n="localhost,127.0.0.1,::1,host.docker.internal,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+      export HTTPS_PROXY="$_p" https_proxy="$_p" NO_PROXY="$_n" no_proxy="$_n" NODE_USE_ENV_PROXY=1
+      export JDK_JAVA_OPTIONS="${JDK_JAVA_OPTIONS:+$JDK_JAVA_OPTIONS }-Dhttps.proxyHost=$_ch -Dhttps.proxyPort=$_cp -Dhttp.nonProxyHosts=localhost|127.*|10.*|172.*|192.168.*|host.docker.internal"
+      export MAVEN_ARGS="${MAVEN_ARGS:+$MAVEN_ARGS }-Daether.connector.http.useSystemProperties=true"
+      unset _p _n
+      ;;
+  esac
+  unset _cp _ch
+elif [ "${QITS_EGRESS:-on}" != off ] && [ -n "${QITS_DOMAIN:-}" ] && command -v qits >/dev/null 2>&1; then
   _td=${QITS_TRUST_DIR:-/etc/ssl/qits}
   if ! grep -q -- '-----BEGIN CERTIFICATE-----' "$_td/anchors.pem" 2>/dev/null; then
     echo "qits-egress-hook: no platform trust anchor, the proxy stays off" >&2
@@ -73,5 +111,6 @@ if [ "${QITS_EGRESS:-on}" != off ] && [ -n "${QITS_DOMAIN:-}" ] && command -v qi
   fi
   unset _td
 fi
+unset _c
 # The hook's status is the guard's verdict: a non-zero one makes qits-trust-init discard every export.
 :

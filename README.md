@@ -217,6 +217,16 @@ starting no forwarder. Skipping this check was a live outage: qits-egress fronts
 platform-CA leaf, so a container with the proxy on but no anchor in its trust store failed those
 hosts' TLS with `SELF_SIGNED_CERT_IN_CHAIN` (qits-2525).
 
+**`QITS_NETWORK_ACCESS_PROXY=[http://]host[:port]` replaces all of this** (qits-4756). It is for a
+container on a machine that reaches the platform only through `qits network-access`: the companion's
+address as the container sees it, port 47813 when left out. The hook then starts no forwarder and
+makes the companion the https proxy for every host: `HTTPS_PROXY`/`https_proxy`, `NO_PROXY`/`no_proxy`
+without the platform's hosts, `NODE_USE_ENV_PROXY=1`, the JVM's https proxy in `JDK_JAVA_OPTIONS`, and
+in `MAVEN_ARGS` the switch that makes Maven read it. The companion serves CONNECT only, so plain http
+gets no proxy. External https goes through the companion too and not through qits-egress, so
+qits-egress puts no secrets into it. An IPv6 literal is not supported. Unset, empty or `off` changes
+nothing.
+
 The label is a promise. qits-system-runner hands the Claude login over to qits-egress only when every
 container that mounts the credential volume runs an image that carries it. So the image must never
 carry the label where the hook cannot work.
@@ -224,7 +234,8 @@ carry the label where the hook cannot work.
 **The check is `test-egress-hook.sh`.** It runs the real `qits-trust-init` with a stub `qits` first
 on PATH. It covers the happy path (the stub's argv, every exported value, `JDK_JAVA_OPTIONS`
 appended to, the forwarder outliving the init), an older CLI answered both ways, a listener that
-never comes up, a missing or empty `anchors.pem`, `QITS_EGRESS=off`, and no `QITS_DOMAIN`. The
+never comes up, a missing or empty `anchors.pem`, `QITS_EGRESS=off`, no `QITS_DOMAIN`, and the
+network-access companion. The
 happy-path and CLI/listener cases mint one throwaway self-signed certificate with `openssl` and pass
 it as `QITS_TRUST_ANCHORS` so the real `qits-trust-init` populates `anchors.pem` exactly as a
 container start would; the missing/empty cases run with no anchor at all, or with the anchor that an
