@@ -888,7 +888,11 @@ RUN --mount=type=bind,source=pom.xml,target=/tmp/qits-cli-pin/pom.xml \
     # exits 0 (measured 2026-09-14). The pom's pin is therefore the only statement of which version
     # this image ships, and recording it in a file is what makes it answerable from INSIDE a
     # container, as /etc/qits-renderer-provenance does for the renderer.
-    /usr/local/bin/qits --help >/dev/null; \
+    # From qits-4482 on the CLI unpacks a 46 MB part of itself on first use, below $TMPDIR or the
+    # home. Both are a throwaway folder here, so that nothing of it stays in the image.
+    scratch=$(mktemp -d); \
+    HOME="$scratch" TMPDIR="$scratch" /usr/local/bin/qits --help >/dev/null; \
+    rm -rf "$scratch"; \
     echo "qits=$version" > /etc/qits-cli-version
 
 # PLATFORM TRUST ANCHORS (epic qits-2524). node-browser-base ships qits-trust-layout and
