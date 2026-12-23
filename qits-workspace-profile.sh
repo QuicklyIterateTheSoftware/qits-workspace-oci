@@ -80,10 +80,17 @@ esac
 # here never reads proxy.golang.org: GOPROXY is qits-artifacts' hosted modules, then qits-mirror's
 # cache of proxy.golang.org, then `off`; GONOSUMDB names the platform's own module prefix, which no
 # public checksum database knows. Derived from QITS_DOMAIN like the Maven URLs above, and set over
-# whatever the container was created with.
+# whatever the container was created with. QITS_GO_MODULE_PREFIX names the prefix where the sources
+# carry another domain than the platform's (qits-4823); the platform's own stays beside it, so no
+# private name leaves the platform. A value that is no such prefix is left out: it would switch the
+# checksums of foreign modules off.
 qits_domain=${QITS_DOMAIN:-wohlben.eu}
 GOPROXY="https://registry.qits.$qits_domain/artifacts/go/go,https://registry.qits.$qits_domain/artifacts/go/golang,off"
 GONOSUMDB="qits.$qits_domain"
+case "${QITS_GO_MODULE_PREFIX:-}" in
+  "$GONOSUMDB" | *[!0-9a-z.-]*) ;;
+  qits.?*.?*) GONOSUMDB="$QITS_GO_MODULE_PREFIX,$GONOSUMDB" ;;
+esac
 unset qits_domain
 
 # A node-routed lease uses the node mirror's two Go paths instead (QITS_NODE_GOPROXY, written by the

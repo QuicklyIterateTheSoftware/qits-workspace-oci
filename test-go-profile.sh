@@ -6,6 +6,8 @@
 #   - no /run/qits-node/artifacts.env (the option off, or a lease without the mount): GOPROXY is the
 #     hosted modules, then qits-mirror, then off; GONOSUMDB=qits.t.example; a GOPROXY the container
 #     was created with is replaced;
+#   - QITS_GO_MODULE_PREFIX=qits.sources.example: GONOSUMDB names it beside qits.t.example; a value
+#     that is no such prefix, or the domain's own, changes nothing;
 #   - an empty file (a lease that is not routed), and a file whose QITS_NODE_GOPROXY is empty or
 #     beside junk lines: the same platform value;
 #   - a file naming QITS_NODE_GOPROXY (the option on): exactly that value, GONOSUMDB unchanged;
@@ -57,6 +59,13 @@ expect "no artifacts.env" "$platform|qits.t.example|"
 expect "no artifacts.env, a token" "$platform|qits.t.example|/etc/qits/qits-goauth" QITS_TOKEN=tok
 expect "a GOPROXY from the container" "$platform|qits.t.example|" \
   GOPROXY=https://proxy.golang.org,direct GONOSUMDB=elsewhere
+
+# The prefix of the platform's modules, where the sources carry another domain (qits-4830).
+expect "another module prefix" "$platform|qits.sources.example,qits.t.example|" QITS_GO_MODULE_PREFIX=qits.sources.example
+expect "the domain's own module prefix" "$platform|qits.t.example|" QITS_GO_MODULE_PREFIX=qits.t.example
+for bad in "" github.com qits qits.org "qits.*.org" qits.a.example,github.com "qits.a.example github.com"; do
+  expect "the module prefix '$bad'" "$platform|qits.t.example|" QITS_GO_MODULE_PREFIX="$bad"
+done
 
 mkdir -p "$env_dir"
 : > "$env_file"

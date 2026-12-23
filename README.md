@@ -147,7 +147,9 @@ Modules come from the platform only, with the same values a CI lease gets (qits-
 qits-3356). The login-shell profile sets `GOPROXY` to
 `https://registry.qits.<domain>/artifacts/go/go,https://mirror.qits.<domain>/mirror/go/golang,off`
 and `GONOSUMDB=qits.<domain>`, both from `QITS_DOMAIN`, over any value the container was created
-with. With `QITS_TOKEN` set it also sets `GOAUTH=/etc/qits/qits-goauth`, a command that answers the
+with. Where the sources carry another domain than the platform's, `QITS_GO_MODULE_PREFIX` names
+their prefix (`qits.<their domain>`, qits-4823), and `GONOSUMDB` names both. With `QITS_TOKEN` set
+it also sets `GOAUTH=/etc/qits/qits-goauth`, a command that answers the
 two https hosts with the token as a bearer, as CI's does. On a node-routed lease, a non-empty
 `QITS_NODE_GOPROXY` in `/run/qits-node/artifacts.env` (the node mirror's two Go paths, then `off`)
 replaces `GOPROXY`, read by the same `qits-node-artifacts.sh` reader. Go sends `GOAUTH` headers over
