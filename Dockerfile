@@ -31,12 +31,12 @@
 # The platform's public domain (qits-731). Global (declared before the first FROM) so BROWSER_BASE's
 # default can read it; the release recipes pass `--opt build-arg:QITS_DOMAIN`.
 ARG QITS_DOMAIN=wohlben.eu
-ARG BROWSER_BASE=registry.qits.${QITS_DOMAIN}/qits/build-images/node-browser-base:2026.1223.181806
+ARG BROWSER_BASE=registry.qits.${QITS_DOMAIN}/qits/build-images/node-browser-base:2026.1223.195513
 # The `qits` CLI: the image of its MCP service, which holds the same program at /work/qits. This tag
 # is the CLI's version, and /etc/qits-cli-version repeats it. qits-maintenance moves it like the pin
 # above, and the registry keeps an image that a release pins. A tag from before the CLI was a Go
 # program holds no /work/qits.
-ARG QITS_CLI_IMAGE=registry.qits.${QITS_DOMAIN}/qits/qits-platform-access-mcp-service:2026.1223.182900
+ARG QITS_CLI_IMAGE=registry.qits.${QITS_DOMAIN}/qits/qits-platform-access-mcp-service:2026.1223.195159
 
 # The NDK and build-tools versions are read by two stages: the `android` stage installs them and
 # workspace-base points ANDROID_NDK_HOME and PATH (apksigner, zipalign) at them. Declared once,
