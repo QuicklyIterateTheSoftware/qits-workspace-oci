@@ -24,3 +24,11 @@ dependencies:
         exit 1
       fi
       echo "the qits CLI pin $pin is in the registry"
+
+# The contract tests run in an agent's container as in CI, so this image and ci-slot carry the same Go,
+# sqlc, gcc and libpact_ffi (qits-5150). A step runs in ci-slot:latest unless it names another image,
+# so this holds the newest ci-slot to the Dockerfile's pins; the `check` target holds the image to them.
+build:
+  - name: check the ci-slot pins
+    memory: 1000
+    script: sh test-ci-slot-pins.sh Dockerfile
