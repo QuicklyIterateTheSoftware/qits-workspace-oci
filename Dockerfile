@@ -36,7 +36,7 @@ ARG BROWSER_BASE=registry.qits.${QITS_DOMAIN}/qits/build-images/node-browser-bas
 # is the CLI's version, and /etc/qits-cli-version repeats it. qits-maintenance moves it like the pin
 # above, and the registry keeps an image that a release pins. A tag from before the CLI was a Go
 # program holds no /work/qits.
-ARG QITS_CLI_IMAGE=registry.qits.${QITS_DOMAIN}/qits/qits-platform-access-mcp-service:2026.1224.44932
+ARG QITS_CLI_IMAGE=registry.qits.${QITS_DOMAIN}/qits/qits-platform-access-mcp-service:2026.1224.45904
 
 # The NDK and build-tools versions are read by two stages: the `android` stage installs them and
 # workspace-base points ANDROID_NDK_HOME and PATH (apksigner, zipalign) at them. Declared once,
