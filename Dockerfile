@@ -2,7 +2,7 @@
 #
 # It carries what a workspace container needs to work on a checkout: git and a shell toolchain,
 # JDK 25, Go 1.27, node + pnpm, python, a pinned Playwright Chromium with a pinned font stack, the
-# coding agent CLIs (Claude Code, Kimi Code), a browser MCP server the agent drives
+# coding agent CLIs (Claude Code, Kimi Code, Antigravity), a browser MCP server the agent drives
 # (`qits-browser-mcp`), language servers (jdtls, typescript-language-server, gopls), and sqlc.
 #
 # It carries NO daemon binary and no entrypoint. It is a base, not a runnable workspace.
@@ -465,6 +465,40 @@ RUN npm install -g @moonshot-ai/kimi-code@${KIMI_CODE_VERSION} \
          exit 1; }; }
 ENV KIMI_CODE_NO_AUTO_UPDATE=1
 
+# Antigravity CLI (`agy`) — the third coding-agent harness (qits-5160).
+# Installed from Google's pinned public release tarball on storage.googleapis.com, verified by
+# sha512 per architecture (same shape as the Go and sqlc layers below). The tarball holds one
+# standalone ELF binary named `antigravity`; we extract it straight to /usr/local/bin/agy so it is
+# on PATH for the arbitrary runtime uid the container runs as. The exact-version check makes a wrong
+# or missing binary fail the build loudly rather than shipping a silent mismatch. To bump, read the
+# version, build id and sha512 from
+# https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_{amd64,arm64}.json.
+# Auto-updates are disabled (immutable image — bump the ARGs to upgrade).
+ARG AGY_VERSION=1.6.4
+ARG AGY_BUILD=4620199824064512
+ARG AGY_SHA512_AMD64=ec5844c3130cd78b9ccdb10ec9bf6f6ec960933b4cc3efe7c23c6a80b4635591d2a4b3cc9d8e25c5afe0b60adddca3452cbea67112bade42f09240ad5e1d3272
+ARG AGY_SHA512_ARM64=4ccca64dd7eb8aafcc0513350f4d7f3b46c71c2a71751eca329a0c492b4c59fe627d9e741786dcba0fb02c70143747392eb1380573ce0629690868afee409265
+RUN set -eu; \
+    arch="$(dpkg --print-architecture)"; \
+    case "$arch" in \
+      amd64) dir=linux-x64; file=cli_linux_x64.tar.gz; sum="${AGY_SHA512_AMD64}" ;; \
+      arm64) dir=linux-arm; file=cli_linux_arm64.tar.gz; sum="${AGY_SHA512_ARM64}" ;; \
+      *) echo "agy: no pinned sha512 for architecture $arch" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL "https://storage.googleapis.com/antigravity-public/antigravity-cli/${AGY_VERSION}-${AGY_BUILD}/${dir}/${file}" \
+      -o /tmp/agy.tar.gz; \
+    echo "${sum}  /tmp/agy.tar.gz" | sha512sum -c -; \
+    tmp="$(mktemp -d)"; \
+    tar -xz --no-same-owner -C "$tmp" -f /tmp/agy.tar.gz antigravity; \
+    install -m 0755 "$tmp/antigravity" /usr/local/bin/agy; \
+    rm -rf "$tmp" /tmp/agy.tar.gz; \
+    v="$(agy --version)"; \
+    [ "$v" = "${AGY_VERSION}" ] || { \
+      echo "agy --version printed '${v}', expected ${AGY_VERSION}" >&2; \
+      exit 1; \
+    }
+ENV AGY_CLI_DISABLE_AUTO_UPDATE=true
+
 # Language servers for the coding agent's LSP plugins (jdtls-lsp / typescript-lsp from the
 # claude-plugins-official marketplace — see the retired monolith's docs/epics/qits-coding-agents/features/2026-07-07_agent-lsp-plugins.md). The
 # plugins only *wire up* a language server that must already be on PATH; they do not bundle one. The
@@ -574,8 +608,9 @@ COPY --from=pact /out/libpact_ffi.so /usr/local/lib/libpact_ffi.so
 RUN ldconfig
 
 # Mount point for the shared credential volume (qits.workspace.claude-volume, default
-# qits_shared_dot_claude). Agent launches set HOME here so `claude` reads the operator's one-time
-# OAuth login (~/.claude) off the volume — see docker/workspace/agent-login.sh. World-writable so
+# qits_shared_dot_claude). Agent launches set HOME here so `claude` (~/.claude) and `agy`
+# (~/.gemini/antigravity-cli) read the operator's one-time OAuth login off the volume — see
+# docker/workspace/agent-login.sh. World-writable so
 # the empty named volume initializes writable and the arbitrary-uid container can write to it.
 RUN mkdir -p /claude-home && chmod 0777 /claude-home
 

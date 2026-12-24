@@ -4,7 +4,7 @@ The workspace toolchain base image, published as **`qits/workspace-base`**.
 
 It holds the tools a workspace container needs to work on a checkout: git and a shell toolchain,
 JDK 25, Go 1.27, node + pnpm, python, a pinned Playwright Chromium with a pinned font stack, the
-coding agent CLIs (Claude Code, Kimi Code), language servers (jdtls, typescript-language-server,
+coding agent CLIs (Claude Code, Kimi Code, Antigravity), language servers (jdtls, typescript-language-server,
 gopls), and the docker
 **client**. Every package is commented in the `Dockerfile` with the reason it is there. Read that
 before changing anything.
