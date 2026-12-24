@@ -14,7 +14,8 @@
 # ranges direct. The platform's hosts are named twice, as the apex `qits.<domain>` and as the
 # suffix `.qits.<domain>` (qits-2943): curl reads a leading dot as matching the apex too, but
 # Chromium and the JVM do not, so with the suffix alone a browser sent the landing app at the apex
-# through the proxy and failed with ERR_TUNNEL_CONNECTION_FAILED.
+# through the proxy and failed with ERR_TUNNEL_CONNECTION_FAILED. `nodes.<domain>` (qits-4986) is a
+# platform host too, the control service of the nodes.
 #
 # IT EXPORTS NOTHING UNLESS THE PROXY IS REALLY THERE, because a proxy variable pointing at a dead
 # listener cuts a container off from everything outside it:
@@ -100,9 +101,9 @@ elif [ "${QITS_EGRESS:-on}" != off ] && [ -n "${QITS_DOMAIN:-}" ] && command -v 
       else
         QITS_EGRESS_PROXY=127.0.0.1:3128
         _p="http://$QITS_EGRESS_PROXY"
-        _n="localhost,127.0.0.1,::1,qits.$QITS_DOMAIN,.qits.$QITS_DOMAIN,host.docker.internal,100.96.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10"
+        _n="localhost,127.0.0.1,::1,qits.$QITS_DOMAIN,.qits.$QITS_DOMAIN,nodes.$QITS_DOMAIN,host.docker.internal,100.96.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10"
         export QITS_EGRESS_PROXY HTTPS_PROXY="$_p" https_proxy="$_p" HTTP_PROXY="$_p" http_proxy="$_p" NO_PROXY="$_n" no_proxy="$_n" NODE_USE_ENV_PROXY=1
-        export JDK_JAVA_OPTIONS="${JDK_JAVA_OPTIONS:+$JDK_JAVA_OPTIONS }-Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=3128 -Dhttp.proxyHost=127.0.0.1 -Dhttp.proxyPort=3128 -Dhttp.nonProxyHosts=localhost|127.*|10.*|172.*|192.168.*|100.*|qits.$QITS_DOMAIN|*.qits.$QITS_DOMAIN|host.docker.internal"
+        export JDK_JAVA_OPTIONS="${JDK_JAVA_OPTIONS:+$JDK_JAVA_OPTIONS }-Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=3128 -Dhttp.proxyHost=127.0.0.1 -Dhttp.proxyPort=3128 -Dhttp.nonProxyHosts=localhost|127.*|10.*|172.*|192.168.*|100.*|qits.$QITS_DOMAIN|*.qits.$QITS_DOMAIN|nodes.$QITS_DOMAIN|host.docker.internal"
         unset _p _n
       fi
       unset _up _i

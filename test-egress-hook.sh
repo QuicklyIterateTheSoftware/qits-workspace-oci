@@ -156,8 +156,8 @@ lines() { if [ -s "$1" ]; then wc -l <"$1" | tr -d ' '; else echo 0; fi; }
 
 domain=example.test
 proxy=http://127.0.0.1:3128
-no_proxy_list="localhost,127.0.0.1,::1,qits.$domain,.qits.$domain,host.docker.internal,100.96.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10"
-jvm="-Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=3128 -Dhttp.proxyHost=127.0.0.1 -Dhttp.proxyPort=3128 -Dhttp.nonProxyHosts=localhost|127.*|10.*|172.*|192.168.*|100.*|qits.$domain|*.qits.$domain|host.docker.internal"
+no_proxy_list="localhost,127.0.0.1,::1,qits.$domain,.qits.$domain,nodes.$domain,host.docker.internal,100.96.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10"
+jvm="-Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=3128 -Dhttp.proxyHost=127.0.0.1 -Dhttp.proxyPort=3128 -Dhttp.nonProxyHosts=localhost|127.*|10.*|172.*|192.168.*|100.*|qits.$domain|*.qits.$domain|nodes.$domain|host.docker.internal"
 
 # 0. No platform trust anchor (qits-2525's live outage: a container started without
 # QITS_TRUST_ANCHORS). Simulate mode: $trustdir does not exist yet, so qits-trust-init's dir never
@@ -199,7 +199,7 @@ done
 # qits-2943: the apex `qits.<domain>` beside the suffix `.qits.<domain>`, in every list, because
 # Chromium and the JVM do not read the leading dot as matching the apex.
 for var in NO_PROXY no_proxy; do
-  for entry in "qits.$domain" ".qits.$domain"; do
+  for entry in "qits.$domain" ".qits.$domain" "nodes.$domain"; do
     if grep "^$var=" "$tmp/out" | cut -d= -f2- | tr ',' '\n' | grep -qxF -- "$entry"; then
       pass "listen: $var lists $entry"
     else
@@ -207,7 +207,7 @@ for var in NO_PROXY no_proxy; do
     fi
   done
 done
-for entry in "qits.$domain" "*.qits.$domain"; do
+for entry in "qits.$domain" "*.qits.$domain" "nodes.$domain"; do
   if grep '^JDK_JAVA_OPTIONS=' "$tmp/out" | sed -n 's/.*-Dhttp\.nonProxyHosts=\([^ ]*\).*/\1/p' | tr '|' '\n' | grep -qxF -- "$entry"; then
     pass "listen: http.nonProxyHosts lists $entry"
   else
