@@ -143,6 +143,28 @@ RUN set -eu; \
     mv /opt/android-sdk/ndk /opt/android-ndk; \
     mv /opt/android-sdk /opt/android-sdk-core
 
+# libpact_ffi, which pact-go links with CGO (qits-5150): the release and the checksums of ci-slot
+# (qits-build-images-oci, ci-slot/Dockerfile). The version is the one pact-go pins, so bump it with
+# pact-go and ci-slot; test-ci-slot-pins.sh fails this repository's release when ci-slot has another.
+FROM debian:bookworm-slim AS pact
+ARG TARGETARCH
+ARG PACT_FFI_VERSION=0.5.12
+ARG PACT_FFI_SHA256_AMD64=254c76435c290dd74fc16505c3f3aaafd5bb5cf1aeb6104e8f47b32b73d2e881
+ARG PACT_FFI_SHA256_ARM64=d33b7967bf20127e56ad95597d1f8400c900946ef8409c86a50d4d4426ac3931
+RUN set -eu; \
+    case "${TARGETARCH}" in \
+        amd64) arch=x86_64; sum="${PACT_FFI_SHA256_AMD64}" ;; \
+        arm64) arch=aarch64; sum="${PACT_FFI_SHA256_ARM64}" ;; \
+        *) echo "pact: no known libpact_ffi for TARGETARCH=${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    apt-get update; apt-get install -y --no-install-recommends ca-certificates curl xz-utils; \
+    curl -fsSL -o /tmp/pact_ffi.tar.xz \
+        "https://github.com/pact-foundation/pact-reference/releases/download/pact_ffi-v${PACT_FFI_VERSION}/pact_ffi-${arch}-unknown-linux-gnu.tar.xz"; \
+    echo "${sum}  /tmp/pact_ffi.tar.xz" | sha256sum -c -; \
+    mkdir /out; \
+    tar -xJf /tmp/pact_ffi.tar.xz --no-same-owner --strip-components=1 -C /out "pact_ffi-${arch}-unknown-linux-gnu/libpact_ffi.so"; \
+    chmod 0755 /out/libpact_ffi.so
+
 FROM ${QITS_CLI_IMAGE} AS qits-cli
 
 # The stage is named only so the `check` target at the foot of this file can build on it; a build
@@ -541,6 +563,16 @@ RUN GOBIN=/usr/local/bin go install -trimpath \
     && rm -rf "${GOPATH}" "${GOCACHE}" \
     && install -d -m 1777 "${GOPATH}" "${GOCACHE}"
 
+# gcc, libc6-dev and libpact_ffi (qits-5150): the contract tests of a Go service link pact-go's library
+# with CGO, so they run here as in CI, with ci-slot's compiler (Debian bookworm's gcc) and library.
+# About 192 MB installed for gcc with what it needs, and 18 MB for the library; 55 MB to pull. After
+# the Go tools above, which build without CGO. With a gcc on PATH, Go's default is CGO_ENABLED=1.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends gcc libc6-dev \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=pact /out/libpact_ffi.so /usr/local/lib/libpact_ffi.so
+RUN ldconfig
+
 # Mount point for the shared credential volume (qits.workspace.claude-volume, default
 # qits_shared_dot_claude). Agent launches set HOME here so `claude` reads the operator's one-time
 # OAuth login (~/.claude) off the volume — see docker/workspace/agent-login.sh. World-writable so
@@ -905,8 +937,12 @@ RUN sh /tmp/test-go-profile.sh
 # must work for an arbitrary uid, which is why it never calls `sdkmanager --list_installed`.
 COPY test-android-toolchain.sh /tmp/test-android-toolchain.sh
 COPY test-egress-hook.sh /tmp/test-egress-hook.sh
+# test-ci-slot-pins.sh (qits-5150): the Go tools and a CGO program with libpact_ffi, against the pins
+# of this file. The release runs the same script in ci-slot (.config/qits/release-steps.yml).
+COPY test-ci-slot-pins.sh Dockerfile /tmp/pins/
 USER nobody
 RUN sh /tmp/test-android-toolchain.sh
+RUN sh /tmp/pins/test-ci-slot-pins.sh /tmp/pins/Dockerfile
 RUN sh /tmp/test-egress-hook.sh --installed && : > /tmp/qits-checked
 
 # THE IMAGE IS THE LAST STAGE: a build that names no target gets workspace-base itself. It used to

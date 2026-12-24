@@ -141,6 +141,11 @@ whichever `QITS_MAVEN_REPOSITORY_URL`/`QITS_MAVEN_CENTRAL_URL` the profile above
 `go`, `gofmt`, `gopls` and `sqlc` are on `PATH` in `/usr/local/bin`. `sqlc` (1.31.1, the same as
 ci-slot) generates the data layer of a Go service on Postgres (qits-3131). The module cache is `GOPATH=/caches/go`
 and the build cache `GOCACHE=/caches/go-build`, both writable by any uid and not under `HOME`.
+`gcc`, `libc6-dev` and pact-go's `libpact_ffi` (0.5.12, in `/usr/local/lib`) are ci-slot's too, so a
+service's contract tests build and run here with no setup (qits-5150). `test-ci-slot-pins.sh` holds
+Go, sqlc, gcc and libpact_ffi to the Dockerfile's pins twice: in the `check` target, and in the release
+step "check the ci-slot pins", which runs in the newest ci-slot. So a release fails when the two images
+have drifted apart; ci-slot moved, or this file did: bump the other one.
 `GOTOOLCHAIN=local`: a `go.mod` that asks for a newer Go fails instead of downloading one.
 
 Modules come from the platform only, with the same values a CI lease gets (qits-ci's `CiSlotSpecs`,
