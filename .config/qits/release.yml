@@ -1,6 +1,12 @@
 archetype: oci
 artifacts:
-  - { type: docker, name: qits/workspace-base, sbom: sbom.json }
+  - type: docker
+    name: qits/workspace-base
+    sbom: sbom.json
+    build:
+      # The export does not stamp the layers' file times to 0: no service rolls this image out, and
+      # stamping the cached layers again took over a minute of every release (qits-5243).
+      rewrite-timestamp: false
 
 # The archetype builds the image from the worktree as it is, with the platform's build args and no
 # token. This repository's one addition is in .config/qits/release-steps.yml.
