@@ -623,6 +623,10 @@ WORKDIR /workspace
 # directories safe (system-wide, at build time as root).
 RUN git config --system --add safe.directory '*'
 
+# A workspace's object files are hard links to those of the node's git mirror (qits-5400). A repack
+# would write them all anew as a copy of the workspace's own, 1.5 GB for qits-landing-app alone.
+RUN git config --system gc.auto 0 && git config --system maintenance.auto false
+
 # --- what a build inside a workspace needs ---------------------------------------------------------
 # Everything above equips the container to RUN a toolchain. These two lines are what let it BUILD
 # the platform's own repositories, and both address the same root cause: this image is entered as an
