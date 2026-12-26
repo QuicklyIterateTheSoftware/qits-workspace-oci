@@ -4,7 +4,7 @@ The workspace toolchain base image, published as **`qits/workspace-base`**.
 
 It holds the tools a workspace container needs to work on a checkout: git and a shell toolchain,
 JDK 25, Go 1.27, node + pnpm, python, a pinned Playwright Chromium with a pinned font stack, the
-coding agent CLIs (Claude Code, Kimi Code, Antigravity), language servers (jdtls, typescript-language-server,
+coding agent CLIs (Claude Code, Kimi Code, Antigravity), language servers (typescript-language-server,
 gopls), and the docker
 **client**. Every package is commented in the `Dockerfile` with the reason it is there. Read that
 before changing anything.
@@ -122,19 +122,6 @@ settings file to read; nothing injects them. The same node-routed lease override
 URL from `/run/qits-node/artifacts.env`'s `QITS_NODE_MAVEN_REPOSITORY_URL`/`QITS_NODE_MAVEN_CENTRAL_URL`,
 by the same `qits-node-artifacts.sh` reader the npm shim uses, with the same all-or-nothing rule: a
 missing or empty file, or a part the file does not mention, changes nothing.
-
-The language server gets the same settings by a different route, because jdt.ls resolves through its
-embedded m2e, which never reads `MAVEN_ARGS` (qits-2962). `jdtls` on `PATH` is
-`/usr/local/libexec/qits/jdtls`, a launcher in front of `/opt/jdtls/bin/jdtls`. With `QITS_TOKEN` set
-it starts the server with `-Declipse.pluginCustomization=/etc/qits/jdtls-plugin-customization.ini`,
-which makes `/etc/qits/maven-settings-token.xml` m2e's global settings. Without `QITS_TOKEN` it adds
-nothing. m2e reads no `conf/settings.xml`, and its user settings default to `~/.m2/settings.xml` under
-`HOME`, which is `/workspace` in a project agent container, so an image-level path is the only one it
-can be given. A client that sends `java.configuration.maven.*Settings`, or a user `settings.xml`,
-still layers over these settings. `mvn` and `./mvnw` are unaffected and still get the file once,
-through `MAVEN_ARGS`. The launcher itself needs no node-routing logic of its own: jdt.ls runs as a
-descendant of the same login shell the workspace daemon starts every command in, so it inherits
-whichever `QITS_MAVEN_REPOSITORY_URL`/`QITS_MAVEN_CENTRAL_URL` the profile above already resolved.
 
 ### Go
 
