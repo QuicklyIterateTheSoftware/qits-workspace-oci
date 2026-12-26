@@ -3,7 +3,7 @@
 # It carries what a workspace container needs to work on a checkout: git and a shell toolchain,
 # JDK 25, Go 1.27, node + pnpm, python, a pinned Playwright Chromium with a pinned font stack, the
 # coding agent CLIs (Claude Code, Kimi Code, Antigravity), a browser MCP server the agent drives
-# (`qits-browser-mcp`), language servers (jdtls, typescript-language-server, gopls), and sqlc.
+# (`qits-browser-mcp`), language servers (typescript-language-server, gopls), and sqlc.
 #
 # It carries NO daemon binary and no entrypoint. It is a base, not a runnable workspace.
 # `qits-workspace-daemon`'s `docker/Dockerfile.workspace` layers the daemon on top of this image and
@@ -323,8 +323,8 @@ RUN install -d -m 0755 /etc/apt/keyrings \
     && rm -rf /var/lib/apt/lists/* \
     # The Temurin deb installs to an arch-suffixed path (temurin-25-jdk-amd64 / -arm64) and puts
     # java/javac on PATH via alternatives, but sets no JAVA_HOME. Tools that discover the JDK by
-    # JAVA_HOME rather than PATH — the VS Code Java extension / jdtls, and the jdtls-lsp Claude
-    # plugin — then report "no Java runtime" despite java being installed. Pin a stable, arch-agnostic
+    # JAVA_HOME rather than PATH, like the VS Code Java extension, then report "no Java runtime"
+    # despite java being installed. Pin a stable, arch-agnostic
     # symlink and export JAVA_HOME so every consumer (workspace containers + the devcontainer that
     # extends this image) finds it.
     && ln -s /usr/lib/jvm/temurin-25-jdk-* /usr/lib/jvm/temurin-25
@@ -499,42 +499,27 @@ RUN set -eu; \
     }
 ENV AGY_CLI_DISABLE_AUTO_UPDATE=true
 
-# Language servers for the coding agent's LSP plugins (jdtls-lsp / typescript-lsp from the
-# claude-plugins-official marketplace — see the retired monolith's docs/epics/qits-coding-agents/features/2026-07-07_agent-lsp-plugins.md). The
-# plugins only *wire up* a language server that must already be on PATH; they do not bundle one. The
-# binaries are HOME-independent common toolchain (unlike the plugins themselves, which live on the
-# shared /claude-home volume and are installed at runtime), so they belong in the image next to the
-# JDK/Node they build on.
-#
-# typescript-lsp -> `typescript-language-server` (+ `typescript`) on PATH, installed npm-global so
-# it lands in /usr/bin for the arbitrary runtime uid.
-RUN npm install -g typescript-language-server typescript
-
-# jdtls-lsp -> `jdtls` on PATH (Eclipse JDT language server; needs a JDK — temurin-25 above). The
-# distribution ships a `bin/jdtls` python launcher; unpack it under /opt and symlink the launcher
-# onto PATH. Pinned to a snapshot tarball via ARG so a build can bump/repin without editing the
-# recipe; `bin/jdtls` presence is asserted so a structure change fails the build loudly rather than
-# at agent runtime.
-ARG JDTLS_URL=https://download.eclipse.org/jdtls/snapshots/jdt-language-server-latest.tar.gz
-# `--no-same-owner`: every entry in Eclipse's tarball is owned by 1001380000:1001380000 (their
-# OpenShift build host), which is outside a rootless/user-namespaced docker's id map — buildkitd on
-# such a runner fails the extract with "failed to Lchown ... (Hint: try increasing the number of
-# subordinate IDs in /etc/subuid and /etc/subgid)". There is no host-side fix for that; the image
-# just must not produce files above the mappable range in the first place (qits-556).
-RUN mkdir -p /opt/jdtls \
-    && curl -fsSL "${JDTLS_URL}" -o /tmp/jdtls.tar.gz \
-    && tar -xz --no-same-owner -C /opt/jdtls -f /tmp/jdtls.tar.gz \
-    && rm -f /tmp/jdtls.tar.gz \
-    && test -f /opt/jdtls/bin/jdtls \
-    && ln -s /opt/jdtls/bin/jdtls /usr/local/bin/jdtls
+# TypeScript (qits-5372). `tsc` is TypeScript 7, the native compiler: qits-edit-check runs it on what an
+# Antigravity agent edited. Claude Code's typescript-lsp plugin only wires up a
+# `typescript-language-server` that must be on PATH. That one needs tsserver, which TypeScript 7 no
+# longer has, and agents start in the wrapper, where it finds no project's TypeScript. So it gets a
+# TypeScript 6 of its own beside it, and the build fails when it does not start.
+RUN npm install -g typescript@7 \
+    && npm install --prefix /opt/typescript-lsp typescript-language-server@6 typescript@6 \
+    && ln -s /opt/typescript-lsp/node_modules/.bin/typescript-language-server /usr/local/bin/typescript-language-server \
+    && test -f /opt/typescript-lsp/node_modules/typescript/lib/tsserver.js \
+    && body='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":null,"rootUri":"file:///opt","capabilities":{}}}' \
+    && out=$(cd /opt && { printf 'Content-Length: %s\r\n\r\n%s' "${#body}" "$body"; sleep 5; } | timeout 30 typescript-language-server --stdio | tr -d '\r') \
+    && { printf '%s\n' "$out" | grep -q '"capabilities"' \
+         || { echo "typescript-language-server does not start: $out" >&2; exit 1; }; }
 
 # Go and gopls (qits-3104, qits-3163, epic qits-3101), so agents can build and navigate Go repositories.
-# gopls-lsp from the same marketplace wires up `gopls` the way the plugins above wire up theirs.
+# Claude Code's gopls-lsp plugin wires up `gopls` the way typescript-lsp does its server.
 #
 # Go comes from go.dev's release tarball, pinned by version AND by sha256 per architecture, so a
 # changed or truncated download fails the build. gopls is built with that Go at a pinned version:
 # gopls v0.24 needs Go 1.27, so move gopls with Go: its go.mod names the Go it needs. Both dial the open internet,
-# like the Temurin and jdtls layers: the build has no platform credential (see the qits CLI layer).
+# like the Temurin layer: the build has no platform credential (see the qits CLI layer).
 # To move Go, change GO_VERSION and both sums from https://go.dev/dl/?mode=json&include=all.
 #
 # go, gofmt and gopls are symlinked into /usr/local/bin, not added to PATH by ENV: the daemon runs
@@ -732,41 +717,6 @@ RUN chmod 0644 /etc/qits/qits-node-artifacts.sh /etc/qits/maven-settings-token.x
          || { echo "qits-workspace-profile.sh: artifacts.env did not override both Maven URLs ($out)" >&2; exit 1; }; } \
     && rm -rf /run/qits-node
 
-# The same settings for the language server (qits-2962). jdt.ls resolves dependencies through its
-# embedded m2e, which never reads MAVEN_ARGS, so the profile above never reached it: it dialled both
-# hosts with no credential and got 401. `jdtls` on PATH becomes a launcher that hands m2e the token
-# settings as its global settings, through a plugin customization, whenever QITS_TOKEN is set; the
-# launcher's header has the reasoning, including why no settings.xml path in the image or in HOME
-# could do this. `mvn` and `./mvnw` are untouched and keep getting the file once, via MAVEN_ARGS.
-# The jdtls layer above still installs its symlink; it is repointed here rather than there so a
-# change to this launcher does not re-download jdtls and rebuild every layer after it.
-COPY qits-jdtls-plugin-customization.ini /etc/qits/jdtls-plugin-customization.ini
-COPY qits-jdtls.sh /usr/local/libexec/qits/jdtls
-RUN chmod 0644 /etc/qits/jdtls-plugin-customization.ini \
-    && chmod 0755 /usr/local/libexec/qits/jdtls \
-    && ln -sfn /usr/local/libexec/qits/jdtls /usr/local/bin/jdtls \
-    && sh -n /usr/local/bin/jdtls \
-    && grep -qxF 'org.eclipse.m2e.core/eclipse.m2.globalSettingsFile=/etc/qits/maven-settings-token.xml' \
-         /etc/qits/jdtls-plugin-customization.ini \
-    # Run the real python launcher end to end against a stub java that prints the JVM's arguments:
-    # with QITS_TOKEN the customization must reach the JVM...
-    && printf '%s\n' '#!/bin/sh' \
-         'if [ "$1" = -version ]; then echo "openjdk version \"25\""; else printf "%s\n" "$@"; fi' \
-         > /tmp/stub-java \
-    && chmod 0755 /tmp/stub-java \
-    && out=$(QITS_TOKEN=t /usr/local/bin/jdtls --java-executable=/tmp/stub-java) \
-    && { printf '%s\n' "$out" | grep -qxF -- '-Declipse.pluginCustomization=/etc/qits/jdtls-plugin-customization.ini' \
-         || { echo "jdtls: QITS_TOKEN did not hand m2e the token settings" >&2; exit 1; }; } \
-    # ...and without it, a commissioned client pair included, nothing may (the profile's rule), while
-    # the launcher still starts the server.
-    && out=$(env -u QITS_TOKEN QITS_COMMISSIONED_CLIENT_ID=i QITS_COMMISSIONED_CLIENT_SECRET=s \
-         /usr/local/bin/jdtls --java-executable=/tmp/stub-java) \
-    && { printf '%s\n' "$out" | grep -qxF -- '-jar' \
-         || { echo "jdtls: the launcher did not start the server without QITS_TOKEN" >&2; exit 1; }; } \
-    && { ! printf '%s\n' "$out" | grep -q pluginCustomization \
-         || { echo "jdtls: settings were applied without QITS_TOKEN" >&2; exit 1; }; } \
-    && rm -f /tmp/stub-java
-
 # npm's registries, which the environment cannot fully carry. `npm_config_@qits:registry` is npm's
 # only spelling for the scope and is neither a POSIX env name (qits-containers refuses it,
 # deliberately) nor something a shell can export — so it is injected per-invocation by a shim ahead
@@ -932,7 +882,7 @@ RUN chmod 0644 /etc/qits/init.d/50-egress.sh && sh -n /etc/qits/init.d/50-egress
 LABEL eu.wohlben.qits.egress-hook="1"
 
 # Guard of last resort, run last so it sees every layer above: fail the build if anything on the
-# image landed owned by a uid or gid above 65535 — the jdtls extraction above is fixed with
+# image landed owned by a uid or gid above 65535 — an extracted tarball is fixed with
 # `--no-same-owner`, but a future upstream tarball (or anything added later in this file) could
 # reintroduce the same shape. A CI runner whose docker lives in a user namespace cannot map such an
 # id and fails to even mount the image (qits-556); catching it here fails THIS build's own gate
