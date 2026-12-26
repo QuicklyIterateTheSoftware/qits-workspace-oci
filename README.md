@@ -169,11 +169,14 @@ root-owned lock and the network).
 
 ### The egress init hook — `/etc/qits/init.d/50-egress.sh`
 
-Epic qits-2525: agents reach outside resources only through qits-egress. `qits-trust-init`, the
-ENTRYPOINT of the workspace, agents and projects daemon images built on this one, sources every
-`/etc/qits/init.d/*.sh` just before it execs the daemon (qits-build-images-oci, qits-2656), so a
-hook's exports reach the daemon and everything it launches. This image installs one,
-`qits-egress-hook.sh`, and carries the label `eu.wohlben.qits.egress-hook="1"`.
+Epic qits-2525: agents are pointed at qits-egress for outside resources. Nothing in the network
+holds a process to it. A process that leaves the proxy settings out connects directly, also to the
+node's own network. Enforcing it in the network is idea qits-i-17 (ticket qits-5379).
+
+`qits-trust-init`, the ENTRYPOINT of the workspace, agents and projects daemon images built on this
+one, sources every `/etc/qits/init.d/*.sh` just before it execs the daemon (qits-build-images-oci,
+qits-2656), so a hook's exports reach the daemon and everything it launches. This image installs
+one, `qits-egress-hook.sh`, and carries the label `eu.wohlben.qits.egress-hook="1"`.
 
 When `QITS_EGRESS` is not `off`, `QITS_DOMAIN` is set, `qits` is on PATH and the platform trust
 anchor is present, the hook:

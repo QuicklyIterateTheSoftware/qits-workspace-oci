@@ -1,5 +1,7 @@
-# /etc/qits/init.d/50-egress.sh (epic qits-2525, qits-2657): agents reach outside resources only
-# through qits-egress.
+# /etc/qits/init.d/50-egress.sh (epic qits-2525, qits-2657): agents are POINTED AT qits-egress for
+# outside resources. Nothing in the network holds a process to it: one that leaves the proxy settings
+# out connects directly, also to the node's own network. Enforcing it in the network is idea
+# qits-i-17 (ticket qits-5379).
 #
 # SOURCED, NOT RUN, by qits-trust-init (qits-build-images-oci, qits-2656) just before it execs the
 # daemon: each /etc/qits/init.d/*.sh runs in a guarded subshell whose `export -p` is carried back, so
