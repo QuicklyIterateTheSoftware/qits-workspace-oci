@@ -737,6 +737,8 @@ RUN chmod 0644 /etc/qits/qits-node-artifacts.sh /etc/qits/maven-settings-token.x
 # a repository whose project .npmrc names the platform hosts went out with no credential and answered
 # E401. The symlink keeps the invoked name, which is how the shim tells npm and npx apart.
 #
+# And `pnpm` (qits-5494), the same way.
+#
 # Both registries are code plus QITS_DOMAIN (qits-731): the @qits scope at
 # https://registry.qits.<domain>/artifacts/npm/npm/ and everything else through the npmjs cache at
 # https://registry.qits.<domain>/artifacts/npm/npmjs/. The host wants the container's QITS_TOKEN as a bearer,
@@ -750,6 +752,7 @@ RUN export HOME=/tmp/qits-npm-selftest \
     && mkdir -p "$HOME" \
     && chmod 0755 /usr/local/bin/npm \
     && ln -s npm /usr/local/bin/npx \
+    && ln -s npm /usr/local/bin/pnpm \
     && bash -n /usr/local/bin/npm \
     # QITS_TOKEN is the only credential the shim carries: assert the commissioned pair's HTTP-Basic
     # `_auth` has not come back into it (qits-876 retired the pair).
@@ -768,6 +771,11 @@ RUN export HOME=/tmp/qits-npm-selftest \
     # npx gets the same treatment as npm, by the same symlink: assert it resolves ahead of the real
     # npx and that the real binary is still there underneath for the shim to exec (qits-2254).
     && [ "$(command -v npx)" = /usr/local/bin/npx ] && [ "$(readlink /usr/local/bin/npx)" = npm ] && [ -x /usr/bin/npx ] \
+    # pnpm by the same symlink (qits-5494), routed to corepack's; a token and both registries reach it.
+    && [ "$(command -v pnpm)" = /usr/local/bin/pnpm ] && [ "$(readlink /usr/local/bin/pnpm)" = npm ] && [ -x /usr/bin/pnpm ] \
+    && { [ "$(cd /tmp && QITS_DOMAIN=t.example QITS_TOKEN=t pnpm config get registry)" = "https://registry.qits.t.example/artifacts/npm/npmjs/" ] \
+         && [ "$(cd /tmp && QITS_DOMAIN=t.example QITS_TOKEN=t pnpm config get @qits:registry)" = "https://registry.qits.t.example/artifacts/npm/npm/" ] \
+         || { echo "npm shim: pnpm does not get the registries (qits-5494)" >&2; exit 1; }; } \
     # And assert the shim itself still routes an npx invocation to the real npx rather than falling
     # through to npm's own default — the one line that makes the symlink above actually do its job.
     && { grep -qF 'npx) qits_real=/usr/bin/npx' /usr/local/bin/npm \

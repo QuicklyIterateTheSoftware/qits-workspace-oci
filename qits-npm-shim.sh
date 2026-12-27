@@ -1,5 +1,5 @@
 #!/bin/sh
-# npm and npx, pointed at the platform's two npm registries and carrying the container's credential
+# npm, npx and pnpm, pointed at the platform's two npm registries and carrying the container's credential
 # for both of them.
 #
 # WHY NPX TOO (qits-2254). /usr/bin/npx is the real npm's npx-cli.js, a separate executable that
@@ -10,6 +10,9 @@
 # the same registries and tokens npm does. One more thing follows from that: a workspace never needs
 # a token file at all — no ~/.npmrc (HOME is shared across every agent container, qits-1918) and no
 # NPM_CONFIG_USERCONFIG pointing somewhere else — because npm and npx on PATH already carry it.
+#
+# AND PNPM (qits-5494), the same way: a repository with a pnpm-lock.yaml installs from the same two
+# registries, and pnpm reads npm's configuration names from the environment.
 #
 # THE ADDRESSES ARE CODE, NOT CONFIGURATION. The platform's only input is QITS_DOMAIN, the bare
 # public domain; the hosts and paths below are constants of the platform (qits-731), the same ones
@@ -74,6 +77,9 @@ qits_registry_url="https://$qits_hosted/artifacts/npm/npm/"
 qits_proxy_url="https://$qits_hosted/artifacts/npm/npmjs/"
 case "${0##*/}" in
   npx) qits_real=/usr/bin/npx ;;
+  # pnpm reads the same names (qits-5494). It is corepack's, which fetches the version a repository's
+  # `packageManager` names from registry.npmjs.org.
+  pnpm) qits_real=/usr/bin/pnpm ;;
   *) qits_real=/usr/bin/npm ;;
 esac
 set -- "$qits_real" "$@"
