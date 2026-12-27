@@ -356,8 +356,10 @@ ENV NG_CLI_ANALYTICS=false
 # the process title. Workers show as `MainThread`.
 ENV VITEST_MAX_WORKERS=2
 
-# Node.js comes from the base (NodeSource, Node 24, corepack enabled); pnpm through corepack.
-RUN corepack prepare pnpm@latest --activate
+# Node.js comes from the base (NodeSource, Node 24, corepack enabled); pnpm through corepack,
+# in the version the repositories and the release image use: pnpm 11 and newer ignore the npm_config_*
+# names the shim below sets (qits-5494).
+RUN corepack prepare pnpm@10.33.0 --activate
 
 # ---- The docker CLI, for admin workspaces ---------------------------------------------------
 # THE CLIENT ONLY, AND IT REACHES NOTHING BY ITSELF. `docker-ce-cli` is the `docker` command and
@@ -773,8 +775,9 @@ RUN export HOME=/tmp/qits-npm-selftest \
     && [ "$(command -v npx)" = /usr/local/bin/npx ] && [ "$(readlink /usr/local/bin/npx)" = npm ] && [ -x /usr/bin/npx ] \
     # pnpm by the same symlink (qits-5494), routed to corepack's; a token and both registries reach it.
     && [ "$(command -v pnpm)" = /usr/local/bin/pnpm ] && [ "$(readlink /usr/local/bin/pnpm)" = npm ] && [ -x /usr/bin/pnpm ] \
-    && { [ "$(cd /tmp && QITS_DOMAIN=t.example QITS_TOKEN=t pnpm config get registry)" = "https://registry.qits.t.example/artifacts/npm/npmjs/" ] \
-         && [ "$(cd /tmp && QITS_DOMAIN=t.example QITS_TOKEN=t pnpm config get @qits:registry)" = "https://registry.qits.t.example/artifacts/npm/npm/" ] \
+    && printf '{"name":"selftest","packageManager":"pnpm@10.33.0"}' > "$HOME/package.json" \
+    && { [ "$(cd "$HOME" && QITS_DOMAIN=t.example QITS_TOKEN=t pnpm config get registry)" = "https://registry.qits.t.example/artifacts/npm/npmjs/" ] \
+         && [ "$(cd "$HOME" && QITS_DOMAIN=t.example QITS_TOKEN=t pnpm config get @qits:registry)" = "https://registry.qits.t.example/artifacts/npm/npm/" ] \
          || { echo "npm shim: pnpm does not get the registries (qits-5494)" >&2; exit 1; }; } \
     # And assert the shim itself still routes an npx invocation to the real npx rather than falling
     # through to npm's own default — the one line that makes the symlink above actually do its job.

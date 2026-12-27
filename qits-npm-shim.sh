@@ -12,7 +12,8 @@
 # NPM_CONFIG_USERCONFIG pointing somewhere else — because npm and npx on PATH already carry it.
 #
 # AND PNPM (qits-5494), the same way: a repository with a pnpm-lock.yaml installs from the same two
-# registries, and pnpm reads npm's configuration names from the environment.
+# registries, and pnpm 10 reads npm's configuration names from the environment. pnpm 11 and newer do
+# not, so a repository's `packageManager` must stay on 10.
 #
 # THE ADDRESSES ARE CODE, NOT CONFIGURATION. The platform's only input is QITS_DOMAIN, the bare
 # public domain; the hosts and paths below are constants of the platform (qits-731), the same ones
