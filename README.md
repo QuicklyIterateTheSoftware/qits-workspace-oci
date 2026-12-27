@@ -239,7 +239,10 @@ container start would; the missing/empty cases run with no anchor at all, or wit
 earlier case's `QITS_TRUST_ANCHORS` populated now reset back to empty by `qits-trust-init`'s own
 `reset_public` — the same way a plain start without the variable always resets it. The Dockerfile's
 `check` target runs it with `--installed` as `nobody`, and the image's last stage depends on that
-target, so every build of the image builds it first (qits-3748). In installed mode it also fails when the base's `qits-trust-init` sources no hooks
+target, so every build of the image builds it first (qits-3748). `--installed` needs a network of its
+own, so the step is `RUN --network=none` (by hand: `docker run --network none`): the builds of a node
+share one loopback, and the hook's port 3128 is fixed, so two builds would collide (qits-5533). It
+exits 2 where there is a route. In installed mode it also fails when the base's `qits-trust-init` sources no hooks
 (`BROWSER_BASE` older than node-browser-base 2026.1125.234117) or the pinned CLI has no
 `egress forward` (older than qits-platform-access-cli 2026.1126.33114). To run it without docker,
 against a checkout of qits-build-images-oci (needs bash, python3, setsid, openssl and a free port

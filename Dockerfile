@@ -943,7 +943,10 @@ COPY test-ci-slot-pins.sh Dockerfile /tmp/pins/
 USER nobody
 RUN sh /tmp/test-android-toolchain.sh
 RUN sh /tmp/pins/test-ci-slot-pins.sh /tmp/pins/Dockerfile
-RUN sh /tmp/test-egress-hook.sh --installed && : > /tmp/qits-checked
+# The builds of a node share one loopback (the shared builder's worker uses host networking) and the
+# hook's port 3128 is fixed, so this step gets a network of its own, with only its own loopback
+# (qits-5533).
+RUN --network=none sh /tmp/test-egress-hook.sh --installed && : > /tmp/qits-checked
 
 # THE IMAGE IS THE LAST STAGE: a build that names no target gets workspace-base itself. It used to
 # leave `check` unbuilt, and the release recipes built `--opt target=check` first. qits-release's

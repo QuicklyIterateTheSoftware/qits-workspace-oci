@@ -41,12 +41,18 @@
 #                                              /etc/qits/init.d, including its real
 #                                              /etc/ssl/qits/anchors.pem (mode 0666, so the check's
 #                                              `nobody` can write it like any other container start).
+#                                              It needs a network of its own (`RUN --network=none`,
+#                                              or `docker run --network none`) and exits 2 where
+#                                              there is a route: the builds of a node share one
+#                                              loopback, so another build could hold the port
+#                                              (qits-5533).
 #
 # Needs bash, python3, setsid (each run is its own session, so the restart loop it leaves behind is
 # killed as one process group) and openssl (to mint one throwaway self-signed anchor certificate;
 # qits-trust-init's own apply() needs it to validate, and both images this repository builds on
 # already carry it as ca-certificates' own dependency). The hook's listen address is fixed, so
-# 127.0.0.1:3128 must be free.
+# 127.0.0.1:3128 must be free. `--installed` makes sure of that with a loopback of its own; with a
+# path to qits-trust-init, the port is only checked.
 set -u
 
 failures=0
@@ -56,6 +62,19 @@ fail() { echo "FAIL  $1" >&2; failures=$((failures + 1)); }
 for tool in bash python3 setsid openssl; do
   command -v "$tool" >/dev/null 2>&1 || { echo "test-egress-hook: $tool is required" >&2; exit 2; }
 done
+# --installed only, and before the port check because it explains more: a network of its own has no
+# route beyond the header line of /proc/net/route. A file that cannot be read proves nothing.
+if [ "${1:-}" = --installed ]; then
+  if ! routes=$(cat /proc/net/route 2>/dev/null); then
+    echo "test-egress-hook: cannot read /proc/net/route, so --installed cannot tell that it has a network of its own (RUN --network=none, or docker run --network none)" >&2
+    exit 2
+  fi
+  if [ -n "$(printf '%s\n' "$routes" | sed 1d)" ]; then
+    echo "test-egress-hook: this network is shared (it has routes), so 127.0.0.1:3128 may be another build's; --installed needs a network of its own: RUN --network=none, or docker run --network none" >&2
+    exit 2
+  fi
+  pass "a network of its own: no routes"
+fi
 listening() { bash -c ': </dev/tcp/127.0.0.1/3128' >/dev/null 2>&1; }
 if listening; then
   echo "test-egress-hook: something already accepts on 127.0.0.1:3128; the hook's port must be free" >&2
