@@ -937,12 +937,15 @@ RUN sh /tmp/test-go-profile.sh
 # must work for an arbitrary uid, which is why it never calls `sdkmanager --list_installed`.
 COPY test-android-toolchain.sh /tmp/test-android-toolchain.sh
 COPY test-egress-hook.sh /tmp/test-egress-hook.sh
+# test-agy-login.sh (qits-5626): the pinned agy takes the stand-in of a login, which it decides offline.
+COPY test-agy-login.sh /tmp/test-agy-login.sh
 # test-ci-slot-pins.sh (qits-5150): the Go tools and a CGO program with libpact_ffi, against the pins
 # of this file. The release runs the same script in ci-slot (.config/qits/release-steps.yml).
 COPY test-ci-slot-pins.sh Dockerfile /tmp/pins/
 USER nobody
 RUN sh /tmp/test-android-toolchain.sh
 RUN sh /tmp/pins/test-ci-slot-pins.sh /tmp/pins/Dockerfile
+RUN --network=none sh /tmp/test-agy-login.sh
 # The builds of a node share one loopback (the shared builder's worker uses host networking) and the
 # hook's port 3128 is fixed, so this step gets a network of its own, with only its own loopback
 # (qits-5533).
