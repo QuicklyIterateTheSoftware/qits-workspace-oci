@@ -17,7 +17,7 @@
 set -eu
 
 tmp=$(mktemp -d)
-trap 'tmux -S "$tmp/tmux" kill-server 2>/dev/null || true; rm -rf "$tmp"' EXIT
+trap 'tmux -S "$tmp/tmux" kill-server 2>/dev/null || true; rm -rf "$tmp" 2>/dev/null || true' EXIT
 dir=$tmp/.gemini/antigravity-cli
 token=$dir/antigravity-oauth-token
 mkdir -p "$dir"
@@ -48,24 +48,38 @@ says "with the stand-in" "$signed_in"
 says "with the marker of a unified session" "$signed_out"
 rm "$token-unified-session"
 
-# shows <what is tried> <text that must come>
+in_tmux() { tmux -u -f /dev/null -S "$tmp/tmux" "$@"; }
+
+# shows <what is tried> <home> <text that must come>. tmux runs a command with $SHELL, or the login shell of
+# the user: that of `nobody` is nologin, which ends at once and the server with it. So SHELL is set.
 shows() {
-  mkdir -p "$tmp/repo"
-  tmux -S "$tmp/tmux" new-session -d -x 120 -y 40 -c "$tmp/repo" \
-    "HOME=$tmp AGY_CLI_DISABLE_AUTO_UPDATE=true agy --no-server --settings '{\"trustedWorkspaces\":[\"$tmp/repo\"]}'; sleep 60"
-  screen=
+  mkdir -p "$2/repo"
+  started=$(SHELL=/bin/sh in_tmux new-session -d -x 120 -y 40 -c "$2/repo" \
+    "HOME=$2 AGY_CLI_DISABLE_AUTO_UPDATE=true agy --no-server --settings '{\"trustedWorkspaces\":[\"$2/repo\"]}'; echo \"agy ended with \$?\"; sleep 300" 2>&1) ||
+    fail "$1: tmux does not start: $started"
+  screen= found=
   for _ in $(seq 60); do
     sleep 1
-    screen=$(tmux -S "$tmp/tmux" capture-pane -p)
-    case "$screen" in *"$2"*) break ;; esac
+    screen=$(in_tmux capture-pane -p 2>&1) || break # its server is gone: screen says so
+    case "$screen" in
+      *"$3"*) found=yes; break ;;
+      *"agy ended with"*) break ;;
+    esac
   done
-  tmux -S "$tmp/tmux" kill-server
-  case "$screen" in
-    *"$2"*) echo "test-agy-login: $1: ok" ;;
-    *) fail "$1: agy $(agy --version) does not show '$2': $screen" ;;
-  esac
+  in_tmux kill-server 2>/dev/null || true
+  if [ -z "$found" ]; then
+    echo "the end of agy's log:" >&2
+    tail -n 20 "$2"/.gemini/antigravity-cli/log/* >&2 || true
+    fail "$1: agy $(agy --version) does not show '$3', but: $screen"
+  fi
+  echo "test-agy-login: $1: ok"
 }
 
-shows "the first start" "Choose your color scheme"
-printf '{"consumerOnboardingComplete":true,"onboardingComplete":true}\n' > "$dir/cache/onboarding.json"
-shows "with the terms accepted" "? for shortcuts"
+# A home of its own each, as an agy that is just ending may still write to its.
+for home in first accepted; do
+  mkdir -p "$tmp/$home/.gemini/antigravity-cli/cache"
+  cp -p "$token" "$tmp/$home/.gemini/antigravity-cli/"
+done
+shows "the first start" "$tmp/first" "Choose your color scheme"
+printf '{"consumerOnboardingComplete":true,"onboardingComplete":true}\n' > "$tmp/accepted/.gemini/antigravity-cli/cache/onboarding.json"
+shows "with the terms accepted" "$tmp/accepted" "? for shortcuts"
