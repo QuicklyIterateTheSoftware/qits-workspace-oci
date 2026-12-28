@@ -169,6 +169,8 @@ root-owned lock and the network).
 
 `test-agy-login.sh` (qits-5626), run by the `check` target without a network, starts the real `agy` with the stand-in that
 the platform puts in place of a login. A new `AGY_VERSION` that does not take it fails the build.
+It also starts its terminal: with the state that the workspace daemon writes once the owner accepted the terms, `agy` comes to its
+input line without a question.
 
 ### The egress init hook — `/etc/qits/init.d/50-egress.sh`
 

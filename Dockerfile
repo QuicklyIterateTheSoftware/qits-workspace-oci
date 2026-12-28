@@ -938,6 +938,7 @@ RUN sh /tmp/test-go-profile.sh
 COPY test-android-toolchain.sh /tmp/test-android-toolchain.sh
 COPY test-egress-hook.sh /tmp/test-egress-hook.sh
 # test-agy-login.sh (qits-5626): the pinned agy takes the stand-in of a login, which it decides offline.
+# It also starts its terminal without a question once its terms are accepted.
 COPY test-agy-login.sh /tmp/test-agy-login.sh
 # test-ci-slot-pins.sh (qits-5150): the Go tools and a CGO program with libpact_ffi, against the pins
 # of this file. The release runs the same script in ci-slot (.config/qits/release-steps.yml).
