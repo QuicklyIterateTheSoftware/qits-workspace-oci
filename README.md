@@ -167,6 +167,9 @@ only JDK 21, Gradle and gomobile are there. `test-android-toolchain.sh`, run by 
 `nobody`, proves it, checking SDK packages by their `package.xml` (`sdkmanager --list_installed` needs a
 root-owned lock and the network).
 
+`test-agy-login.sh` (qits-5626), run by the `check` target without a network, starts the real `agy` with the stand-in that
+the platform puts in place of a login. A new `AGY_VERSION` that does not take it fails the build.
+
 ### The egress init hook — `/etc/qits/init.d/50-egress.sh`
 
 Epic qits-2525: agents are pointed at qits-egress for outside resources. Nothing in the network
