@@ -41,18 +41,17 @@
 #                                              /etc/qits/init.d, including its real
 #                                              /etc/ssl/qits/anchors.pem (mode 0666, so the check's
 #                                              `nobody` can write it like any other container start).
-#                                              It needs a network of its own (`RUN --network=none`,
-#                                              or `docker run --network none`) and exits 2 where
-#                                              there is a route: the builds of a node share one
-#                                              loopback, so another build could hold the port
-#                                              (qits-5533).
+#
+# The hook listens on the fixed 127.0.0.1:3128, and the image builds of a node share one loopback, so
+# that port may be another build's (qits-5533). So what runs is a copy of the installed hook that has a
+# free port in the place of 3128, and nothing else changed; that the installed one names 3128 is checked
+# in its text. A network of its own (RUN --network=none) would need a right that the image builders do
+# not have (qits-5760).
 #
 # Needs bash, python3, setsid (each run is its own session, so the restart loop it leaves behind is
 # killed as one process group) and openssl (to mint one throwaway self-signed anchor certificate;
 # qits-trust-init's own apply() needs it to validate, and both images this repository builds on
-# already carry it as ca-certificates' own dependency). The hook's listen address is fixed, so
-# 127.0.0.1:3128 must be free. `--installed` makes sure of that with a loopback of its own; with a
-# path to qits-trust-init, the port is only checked.
+# already carry it as ca-certificates' own dependency).
 set -u
 
 failures=0
@@ -62,24 +61,14 @@ fail() { echo "FAIL  $1" >&2; failures=$((failures + 1)); }
 for tool in bash python3 setsid openssl; do
   command -v "$tool" >/dev/null 2>&1 || { echo "test-egress-hook: $tool is required" >&2; exit 2; }
 done
-# --installed only, and before the port check because it explains more: a network of its own has no
-# route beyond the header line of /proc/net/route. A file that cannot be read proves nothing.
-if [ "${1:-}" = --installed ]; then
-  if ! routes=$(cat /proc/net/route 2>/dev/null); then
-    echo "test-egress-hook: cannot read /proc/net/route, so --installed cannot tell that it has a network of its own (RUN --network=none, or docker run --network none)" >&2
-    exit 2
-  fi
-  if [ -n "$(printf '%s\n' "$routes" | sed 1d)" ]; then
-    echo "test-egress-hook: this network is shared (it has routes), so 127.0.0.1:3128 may be another build's; --installed needs a network of its own: RUN --network=none, or docker run --network none" >&2
-    exit 2
-  fi
-  pass "a network of its own: no routes"
-fi
-listening() { bash -c ': </dev/tcp/127.0.0.1/3128' >/dev/null 2>&1; }
-if listening; then
-  echo "test-egress-hook: something already accepts on 127.0.0.1:3128; the hook's port must be free" >&2
-  exit 2
-fi
+# Below the ports that the kernel gives out by itself, so nobody gets it in passing.
+port_free() { ! bash -c ": </dev/tcp/127.0.0.1/$1" >/dev/null 2>&1; }
+hook_port=''
+for candidate in $(python3 -c 'import random; print(*random.sample(range(20000, 32000), 20))'); do
+  if port_free "$candidate"; then hook_port=$candidate; break; fi
+done
+[ -n "$hook_port" ] || { echo "test-egress-hook: no free port for the hook" >&2; exit 2; }
+listening() { ! port_free "$hook_port"; }
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/test-egress-hook.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
@@ -87,9 +76,9 @@ trap 'exit 1' INT TERM
 
 if [ "${1:-}" = --installed ]; then
   init=/usr/local/bin/qits-trust-init
-  hookdir=/etc/qits/init.d
+  installed=/etc/qits/init.d
   trustdir=''
-  hook=$hookdir/50-egress.sh
+  hook=$installed/50-egress.sh
   if [ -f "$hook" ] && [ -r "$hook" ]; then pass "$hook is installed and readable"; else fail "$hook is missing or unreadable"; fi
   # The image's label promises a working hook, so the two things it rests on are part of the image
   # contract: a qits-trust-init that sources /etc/qits/init.d (node-browser-base 2026.1125.234117 on,
@@ -107,13 +96,21 @@ if [ "${1:-}" = --installed ]; then
 else
   init=${1:?usage: test-egress-hook.sh <path to qits-trust-init> | --installed}
   here=$(cd "$(dirname "$0")" && pwd)
-  hookdir=$tmp/init.d
+  installed=$tmp/installed
   trustdir=$tmp/no-trust-dir
-  mkdir -p "$hookdir"
-  cp "$here/qits-egress-hook.sh" "$hookdir/50-egress.sh"
-  hook=$hookdir/50-egress.sh
+  mkdir -p "$installed"
+  cp "$here/qits-egress-hook.sh" "$installed/50-egress.sh"
+  hook=$installed/50-egress.sh
 fi
 if sh -n "$hook"; then pass "the hook parses as POSIX sh"; else fail "the hook does not parse"; fi
+for text in "qits egress forward --listen 127.0.0.1:3128 " "</dev/tcp/127.0.0.1/3128'" "QITS_EGRESS_PROXY=127.0.0.1:3128"; do
+  if grep -v '^#' "$hook" | grep -qF -- "$text"; then pass "the hook has '$text'"; else fail "the hook has no '$text'"; fi
+done
+hookdir=$tmp/init.d
+mkdir -p "$hookdir"
+for file in "$installed"/*.sh; do
+  sed "s/3128/$hook_port/g" "$file" >"$hookdir/${file##*/}" || fail "$file cannot be copied"
+done
 
 # A throwaway self-signed anchor, minted once: the trust-anchor tests below pass it as
 # QITS_TRUST_ANCHORS so the REAL qits-trust-init populates anchors.pem exactly as a container start
@@ -174,9 +171,9 @@ has_line() { grep -qxF -- "$1" "$2"; }
 lines() { if [ -s "$1" ]; then wc -l <"$1" | tr -d ' '; else echo 0; fi; }
 
 domain=example.test
-proxy=http://127.0.0.1:3128
+proxy=http://127.0.0.1:$hook_port
 no_proxy_list="localhost,127.0.0.1,::1,qits.$domain,.qits.$domain,nodes.$domain,host.docker.internal,100.96.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10"
-jvm="-Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=3128 -Dhttp.proxyHost=127.0.0.1 -Dhttp.proxyPort=3128 -Dhttp.nonProxyHosts=localhost|127.*|10.*|172.*|192.168.*|100.*|qits.$domain|*.qits.$domain|nodes.$domain|host.docker.internal"
+jvm="-Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=$hook_port -Dhttp.proxyHost=127.0.0.1 -Dhttp.proxyPort=$hook_port -Dhttp.nonProxyHosts=localhost|127.*|10.*|172.*|192.168.*|100.*|qits.$domain|*.qits.$domain|nodes.$domain|host.docker.internal"
 
 # 0. No platform trust anchor (qits-2525's live outage: a container started without
 # QITS_TRUST_ANCHORS). Simulate mode: $trustdir does not exist yet, so qits-trust-init's dir never
@@ -204,13 +201,13 @@ fi
 
 # 1. The happy path: a CLI with `egress forward` that listens, with a real platform trust anchor.
 start listen QITS_DOMAIN="$domain" QITS_TRUST_ANCHORS="$anchor_cert"
-if has_line 'egress forward --listen 127.0.0.1:3128' "$tmp/argv"; then
-  pass "listen: the stub was started with 'egress forward --listen 127.0.0.1:3128'"
+if has_line "egress forward --listen 127.0.0.1:$hook_port" "$tmp/argv"; then
+  pass "listen: the stub was started with 'egress forward --listen 127.0.0.1:$hook_port'"
 else
   fail "listen: the stub's argv was '$(tr '\n' ';' <"$tmp/argv")'"
 fi
 if has_line 'egress forward --help' "$tmp/argv"; then pass "listen: the CLI was asked for 'egress forward --help' first"; else fail "listen: no 'egress forward --help' guard call"; fi
-for pair in "QITS_EGRESS_PROXY=127.0.0.1:3128" "HTTPS_PROXY=$proxy" "https_proxy=$proxy" "HTTP_PROXY=$proxy" \
+for pair in "QITS_EGRESS_PROXY=127.0.0.1:$hook_port" "HTTPS_PROXY=$proxy" "https_proxy=$proxy" "HTTP_PROXY=$proxy" \
     "http_proxy=$proxy" "NO_PROXY=$no_proxy_list" "no_proxy=$no_proxy_list" "NODE_USE_ENV_PROXY=1" \
     "JDK_JAVA_OPTIONS=$jvm"; do
   if has_line "$pair" "$tmp/out"; then pass "listen: exports ${pair%%=*}"; else fail "listen: ${pair%%=*} is '$(grep "^${pair%%=*}=" "$tmp/out")'"; fi
@@ -234,7 +231,7 @@ for entry in "qits.$domain" "*.qits.$domain" "nodes.$domain"; do
   fi
 done
 if [ "$(lines "$tmp/err")" = 0 ]; then pass "listen: the init is quiet"; else fail "listen: stderr '$(cat "$tmp/err")'"; fi
-if [ "$(cat "$tmp/alive")" = yes ]; then pass "listen: the forwarder outlives the init"; else fail "listen: nothing accepts on 127.0.0.1:3128 once the init exec'd"; fi
+if [ "$(cat "$tmp/alive")" = yes ]; then pass "listen: the forwarder outlives the init"; else fail "listen: nothing accepts on 127.0.0.1:$hook_port once the init exec'd"; fi
 if grep -qE '^(_h|_p|_n|_up|_i|_td|_c|_ch|_cp)=' "$tmp/out"; then fail "listen: the hook leaked a helper variable"; else pass "listen: no helper variable leaks"; fi
 
 # 2. JDK_JAVA_OPTIONS a creator already set is appended to, not replaced.
@@ -257,9 +254,9 @@ done
 # 4. A forwarder that never listens: after the wait, one line and nothing exported. The anchor is
 # present, isolating the listener guard from the anchor one.
 start dead QITS_DOMAIN="$domain" QITS_TRUST_ANCHORS="$anchor_cert"
-if grep -q -- 'egress forward --listen 127.0.0.1:3128' "$tmp/argv"; then pass "dead listener: the forwarder was started"; else fail "dead listener: the forwarder was never started"; fi
+if grep -q -- "egress forward --listen 127.0.0.1:$hook_port" "$tmp/argv"; then pass "dead listener: the forwarder was started"; else fail "dead listener: the forwarder was never started"; fi
 if [ -z "$(exported)" ]; then pass "dead listener: nothing exported"; else fail "dead listener: exported $(exported | tr '\n' ' ')"; fi
-if [ "$(lines "$tmp/err")" = 1 ] && grep -q '127.0.0.1:3128' "$tmp/err"; then pass "dead listener: one stderr line"; else fail "dead listener: stderr '$(cat "$tmp/err")'"; fi
+if [ "$(lines "$tmp/err")" = 1 ] && grep -q "127.0.0.1:$hook_port" "$tmp/err"; then pass "dead listener: one stderr line"; else fail "dead listener: stderr '$(cat "$tmp/err")'"; fi
 
 # 5. The anchor from tests 1-4, now present but empty (0 bytes): exactly the live outage's shape.
 # No QITS_TRUST_ANCHORS this time, so qits-trust-init's own reset_public produces it unaided, the
@@ -337,7 +334,7 @@ for bad in http:// 'a b' 'user@host:1' host:port host: '[::1]:47813'; do
 done
 for off in off OFF ''; do
   start listen QITS_DOMAIN="$domain" QITS_TRUST_ANCHORS="$anchor_cert" QITS_NETWORK_ACCESS_PROXY="$off"
-  if has_line "QITS_EGRESS_PROXY=127.0.0.1:3128" "$tmp/out" && has_line "NO_PROXY=$no_proxy_list" "$tmp/out" &&
+  if has_line "QITS_EGRESS_PROXY=127.0.0.1:$hook_port" "$tmp/out" && has_line "NO_PROXY=$no_proxy_list" "$tmp/out" &&
     has_line "JDK_JAVA_OPTIONS=$jvm" "$tmp/out" && ! grep -q '^MAVEN_ARGS=' "$tmp/out"; then
     pass "companion '$off': the egress forwarder as ever"
   else

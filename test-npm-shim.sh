@@ -3,9 +3,11 @@
 # authenticates and routes npm, npx, pnpm@10.33.0, and pnpm@12.31.0 against the platform registries
 # and a node-routed mirror, without ever persisting QITS_TOKEN to disk.
 #
-# Run inside the built image (the Dockerfile's `check` target, with `--network=none`), both as root
+# Run inside the built image (the Dockerfile's `check` target), both as root
 # (which also exercises /run/qits-node/artifacts.env) and as `nobody` (which proves COREPACK_HOME
-# and pnpm-native work offline for an arbitrary non-root uid).
+# and pnpm-native work offline for an arbitrary non-root uid). Offline without a network of its own
+# (qits-5760): corepack may not download (COREPACK_ENABLE_NETWORK=0), and every command has the stub
+# below as its https proxy, which takes any host and logs it.
 #
 # Optional flags for local testing:
 #   --shim <path>            test a candidate qits-npm-shim.sh instead of /usr/local/bin/npm
@@ -164,6 +166,7 @@ run_in() {
       HOME="$home_dir" \
       COREPACK_HOME="${COREPACK_HOME:-/opt/corepack}" \
       COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
+      COREPACK_ENABLE_NETWORK=0 \
       QITS_DOMAIN=t.example \
       HTTPS_PROXY="$stub_proxy" \
       https_proxy="$stub_proxy" \
