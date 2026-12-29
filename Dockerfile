@@ -356,10 +356,20 @@ ENV NG_CLI_ANALYTICS=false
 # the process title. Workers show as `MainThread`.
 ENV VITEST_MAX_WORKERS=2
 
-# Node.js comes from the base (NodeSource, Node 24, corepack enabled); pnpm through corepack,
-# in the version the repositories and the release image use: pnpm 11 and newer ignore the npm_config_*
-# names the shim below sets (qits-5494).
-RUN corepack prepare pnpm@10.33.0 --activate
+# Node.js comes from the base (NodeSource, Node 24, corepack enabled); pnpm is prepared at the
+# versions the estate's packageManager fields pin (12.31.0, and 10.33.0 until the last repository
+# has moved, qits-5494, qits-5851), into a COREPACK_HOME any uid can read and extend (matching
+# ci-slot/Dockerfile): a workspace runs as an arbitrary uid with a fresh HOME, so a per-HOME
+# corepack cache would be re-downloaded on every run.
+ENV COREPACK_HOME=/opt/corepack \
+    COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+RUN corepack install --global pnpm@10.33.0 \
+    && corepack install --global pnpm@12.31.0 \
+    # pnpm 12's first run downloads and unpacks pnpm-native into COREPACK_HOME; warm it here so
+    # arbitrary non-root uids never need network or write access on first use.
+    && (cd /tmp && [ "$(pnpm --version | tail -n 1)" = 12.31.0 ]) \
+    && [ -x "$COREPACK_HOME/v1/pnpm/12.31.0/pnpm-native" ] \
+    && chmod -R a+rwX "$COREPACK_HOME"
 
 # ---- The docker CLI, for admin workspaces ---------------------------------------------------
 # THE CLIENT ONLY, AND IT REACHES NOTHING BY ITSELF. `docker-ce-cli` is the `docker` command and
@@ -773,12 +783,15 @@ RUN export HOME=/tmp/qits-npm-selftest \
     # npx gets the same treatment as npm, by the same symlink: assert it resolves ahead of the real
     # npx and that the real binary is still there underneath for the shim to exec (qits-2254).
     && [ "$(command -v npx)" = /usr/local/bin/npx ] && [ "$(readlink /usr/local/bin/npx)" = npm ] && [ -x /usr/bin/npx ] \
-    # pnpm by the same symlink (qits-5494), routed to corepack's; a token and both registries reach it.
+    # pnpm by the same symlink (qits-5494, qits-5851), routed to corepack's; both 10.33.0 and
+    # 12.31.0 receive both registries (full offline auth & routing checks live in test-npm-shim.sh).
     && [ "$(command -v pnpm)" = /usr/local/bin/pnpm ] && [ "$(readlink /usr/local/bin/pnpm)" = npm ] && [ -x /usr/bin/pnpm ] \
-    && printf '{"name":"selftest","packageManager":"pnpm@10.33.0"}' > "$HOME/package.json" \
-    && { [ "$(cd "$HOME" && QITS_DOMAIN=t.example QITS_TOKEN=t pnpm config get registry)" = "https://registry.qits.t.example/artifacts/npm/npmjs/" ] \
-         && [ "$(cd "$HOME" && QITS_DOMAIN=t.example QITS_TOKEN=t pnpm config get @qits:registry)" = "https://registry.qits.t.example/artifacts/npm/npm/" ] \
-         || { echo "npm shim: pnpm does not get the registries (qits-5494)" >&2; exit 1; }; } \
+    && for pv in 10.33.0 12.31.0; do \
+         printf '{"name":"selftest","packageManager":"pnpm@%s"}' "$pv" > "$HOME/package.json"; \
+         [ "$(cd "$HOME" && QITS_DOMAIN=t.example QITS_TOKEN=t pnpm config get registry | tail -n 1)" = "https://registry.qits.t.example/artifacts/npm/npmjs/" ] \
+           && [ "$(cd "$HOME" && QITS_DOMAIN=t.example QITS_TOKEN=t pnpm config get @qits:registry | tail -n 1)" = "https://registry.qits.t.example/artifacts/npm/npm/" ] \
+           || { echo "npm shim: pnpm@$pv does not get the registries (qits-5494, qits-5851)" >&2; exit 1; }; \
+       done \
     # And assert the shim itself still routes an npx invocation to the real npx rather than falling
     # through to npm's own default — the one line that makes the symlink above actually do its job.
     && { grep -qF 'npx) qits_real=/usr/bin/npx' /usr/local/bin/npm \
@@ -826,6 +839,7 @@ RUN export HOME=/tmp/qits-npm-selftest \
     && { ! npm config list 2>/dev/null | grep -q '10\.0\.0\.5.*_authToken' \
          || { echo "npm shim: an _authToken key was added for the node mirror gateway" >&2; exit 1; }; } \
     && rm -rf /run/qits-node \
+    && rm -f /tmp/qits-pnpm-auth-*.npmrc \
     && rm -rf /tmp/qits-npm-selftest
 
 # ---- the qits CLI, on PATH in every agent container ------------------------------------------
@@ -933,6 +947,12 @@ RUN if [ -n "$(ls -A /workspace)" ]; then \
 FROM workspace-base AS check
 COPY test-go-profile.sh /tmp/test-go-profile.sh
 RUN sh /tmp/test-go-profile.sh
+# test-npm-shim.sh (qits-5851): offline verification of npm, npx, pnpm@10.33.0 and pnpm@12.31.0
+# auth, routing, project .npmrc override, stale HOME/.npmrc isolation, and token-free /tmp config.
+# Runs as root first (exercising /run/qits-node/artifacts.env) and again as `nobody` below (proving
+# COREPACK_HOME and pnpm-native work offline for an arbitrary non-root uid).
+COPY test-npm-shim.sh /tmp/test-npm-shim.sh
+RUN --network=none sh /tmp/test-npm-shim.sh
 # test-android-toolchain.sh (epic qits-2397) runs as `nobody`, like the hook check: the toolchain
 # must work for an arbitrary uid, which is why it never calls `sdkmanager --list_installed`.
 COPY test-android-toolchain.sh /tmp/test-android-toolchain.sh
@@ -944,6 +964,7 @@ COPY test-agy-login.sh /tmp/test-agy-login.sh
 # of this file. The release runs the same script in ci-slot (.config/qits/release-steps.yml).
 COPY test-ci-slot-pins.sh Dockerfile /tmp/pins/
 USER nobody
+RUN --network=none sh /tmp/test-npm-shim.sh
 RUN sh /tmp/test-android-toolchain.sh
 RUN sh /tmp/pins/test-ci-slot-pins.sh /tmp/pins/Dockerfile
 RUN --network=none sh /tmp/test-agy-login.sh

@@ -11,9 +11,22 @@
 # a token file at all — no ~/.npmrc (HOME is shared across every agent container, qits-1918) and no
 # NPM_CONFIG_USERCONFIG pointing somewhere else — because npm and npx on PATH already carry it.
 #
-# AND PNPM (qits-5494), the same way: a repository with a pnpm-lock.yaml installs from the same two
-# registries, and pnpm 10 reads npm's configuration names from the environment. pnpm 11 and newer do
-# not, so a repository's `packageManager` must stay on 10.
+# AND PNPM (qits-5494, qits-5851), for both pnpm 10 and pnpm 12: a repository with a pnpm-lock.yaml
+# installs from the same two registries. pnpm 10 reads npm's `npm_config_*` names from the
+# environment; pnpm 11 and newer ignore `npm_config_*` and read `pnpm_config_*` plus CLI flags and
+# userconfig instead. So when invoked as `pnpm`, this shim also:
+#
+#   * prepends `--config.@qits:registry=<url>` to `/usr/bin/pnpm` (works on pnpm 10 and pnpm 12,
+#     ahead of `-v`/`--version`/`--help`/`--dir`/`exec`/`run`/`dlx`/`install`, and outranks a
+#     project `.npmrc`);
+#   * sets `pnpm_config_registry`, `pnpm_config_noproxy` (when node-routed), and forwards
+#     `npm_config_store_dir` to `pnpm_config_store_dir` when the latter is unset;
+#   * when `QITS_TOKEN` is set, atomically writes a container-local, token-free file under `/tmp`
+#     (`/tmp/qits-pnpm-auth-<uid>-<host>.npmrc`, mode 0600) containing ONLY literal `${QITS_TOKEN}`
+#     placeholders for the host and both registry paths, and points `pnpm_config_userconfig` at it
+#     (so pnpm expands `QITS_TOKEN` from the environment at runtime, never persists a secret on disk,
+#     and ignores any stale `$HOME/.npmrc`, qits-1918). Without `QITS_TOKEN`, no file is written and
+#     `pnpm_config_userconfig` is not set.
 #
 # THE ADDRESSES ARE CODE, NOT CONFIGURATION. The platform's only input is QITS_DOMAIN, the bare
 # public domain; the hosts and paths below are constants of the platform (qits-731), the same ones
@@ -76,28 +89,24 @@ qits_domain=${QITS_DOMAIN:-wohlben.eu}
 qits_hosted="registry.qits.$qits_domain"
 qits_registry_url="https://$qits_hosted/artifacts/npm/npm/"
 qits_proxy_url="https://$qits_hosted/artifacts/npm/npmjs/"
-case "${0##*/}" in
+
+qits_invoked=${0##*/}
+case "$qits_invoked" in
   npx) qits_real=/usr/bin/npx ;;
-  # pnpm reads the same names (qits-5494). It is corepack's, which fetches the version a repository's
-  # `packageManager` names from registry.npmjs.org.
+  # pnpm is corepack's shim, which dispatches to the version a repository's `packageManager` names
+  # from COREPACK_HOME (qits-5494, qits-5851).
   pnpm) qits_real=/usr/bin/pnpm ;;
   *) qits_real=/usr/bin/npm ;;
 esac
-set -- "$qits_real" "$@"
-if [ -n "${QITS_TOKEN:-}" ]; then
-  set -- "npm_config_//$qits_hosted/:_authToken=$QITS_TOKEN" \
-    "npm_config_//$qits_hosted/artifacts/npm/npm/:_authToken=$QITS_TOKEN" \
-    "npm_config_//$qits_hosted/artifacts/npm/npmjs/:_authToken=$QITS_TOKEN" "$@"
-fi
 
 # A NODE-ROUTED LEASE (qits-3004) OVERRIDES EITHER REGISTRY with the node mirror's own address,
 # read from /run/qits-node/artifacts.env the same way the Maven profile reads it — see
 # /etc/qits/qits-node-artifacts.sh, shared with that profile, for why it is parsed rather than
 # sourced.
-# The four `_authToken` keys above are UNCHANGED either way: they stay keyed to the platform
-# hostnames, which is exactly what makes them harmless when routed (npm only ever sends a host's
-# key to that host, so they simply go unused), and the node mirror gateway gets no key of its own —
-# it is reached over the lease network, not the public edge, and needs none.
+# The `_authToken` keys below are UNCHANGED either way: they stay keyed to the platform
+# hostname, which is exactly what makes them harmless when routed (npm and pnpm only ever send a
+# host's key to that host, so they simply go unused), and the node mirror gateway gets no key of its
+# own — it is reached over the lease network, not the public edge, and needs none.
 . /etc/qits/qits-node-artifacts.sh
 qits_node_artifacts_env=/run/qits-node/artifacts.env
 qits_node_hosts=
@@ -109,18 +118,57 @@ qits_val=$(qits_node_artifact "$qits_node_artifacts_env" QITS_NODE_NPM_REGISTRY_
 
 # THE NODE MIRROR IS NEVER REACHED THROUGH THE EGRESS PROXY. The egress hook routes outbound HTTP
 # through qits-egress and exempts the private ranges in NO_PROXY as CIDRs (192.168.0.0/16, …), which
-# curl and the JVM understand but npm does not: npm matches noproxy entries against the host name
-# only, so it sent the node mirror's gateway address to the proxy, which refuses a passthrough
+# curl and the JVM understand but npm/pnpm do not: they match noproxy entries against the host name
+# only, so requests sent the node mirror's gateway address to the proxy, which refuses a passthrough
 # (403 "passthrough refused", found verifying qits-3004). So a routed lease adds the mirror's own
-# host, exactly as the URL names it, to npm's noproxy, after whatever the environment already lists.
+# host, exactly as the URL names it, to noproxy, after whatever the environment already lists.
+qits_noproxy=
 if [ -n "$qits_node_hosts" ]; then
-  qits_noproxy=${npm_config_noproxy:-${NO_PROXY:-${no_proxy:-}}}
+  if [ "$qits_invoked" = pnpm ]; then
+    qits_noproxy=${pnpm_config_noproxy:-${npm_config_noproxy:-${NO_PROXY:-${no_proxy:-}}}}
+  else
+    qits_noproxy=${npm_config_noproxy:-${NO_PROXY:-${no_proxy:-}}}
+  fi
   for qits_url in $qits_node_hosts; do
     qits_host=${qits_url#*://}
     qits_host=${qits_host%%/*}
     qits_host=${qits_host%%:*}
     qits_noproxy="${qits_noproxy:+$qits_noproxy,}$qits_host"
   done
+fi
+
+if [ "$qits_invoked" = pnpm ]; then
+  set -- "$qits_real" "--config.@qits:registry=$qits_registry_url" "$@"
+  set -- "pnpm_config_registry=$qits_proxy_url" "$@"
+  if [ -n "$qits_noproxy" ]; then
+    set -- "pnpm_config_noproxy=$qits_noproxy" "$@"
+  fi
+  if [ -z "${pnpm_config_store_dir+x}" ] && [ -n "${npm_config_store_dir:-}" ]; then
+    set -- "pnpm_config_store_dir=$npm_config_store_dir" "$@"
+  fi
+  if [ -n "${QITS_TOKEN:-}" ]; then
+    qits_uid=$(id -u)
+    qits_hosted_safe=$(printf '%s' "$qits_hosted" | tr -c 'A-Za-z0-9._-' '_')
+    qits_pnpm_rc="/tmp/qits-pnpm-auth-${qits_uid}-${qits_hosted_safe}.npmrc"
+    qits_pnpm_tmp=$(mktemp "/tmp/qits-pnpm-auth-${qits_uid}.XXXXXX")
+    chmod 0600 "$qits_pnpm_tmp"
+    # Literal ${QITS_TOKEN} placeholders only — never expand QITS_TOKEN into the file.
+    printf '//%s/:_authToken=${QITS_TOKEN}\n//%s/artifacts/npm/npm/:_authToken=${QITS_TOKEN}\n//%s/artifacts/npm/npmjs/:_authToken=${QITS_TOKEN}\n' \
+      "$qits_hosted" "$qits_hosted" "$qits_hosted" > "$qits_pnpm_tmp"
+    mv -f "$qits_pnpm_tmp" "$qits_pnpm_rc"
+    set -- "pnpm_config_userconfig=$qits_pnpm_rc" "$@"
+  fi
+else
+  set -- "$qits_real" "$@"
+fi
+
+if [ -n "${QITS_TOKEN:-}" ]; then
+  set -- "npm_config_//$qits_hosted/:_authToken=$QITS_TOKEN" \
+    "npm_config_//$qits_hosted/artifacts/npm/npm/:_authToken=$QITS_TOKEN" \
+    "npm_config_//$qits_hosted/artifacts/npm/npmjs/:_authToken=$QITS_TOKEN" "$@"
+fi
+
+if [ -n "$qits_noproxy" ]; then
   set -- "npm_config_noproxy=$qits_noproxy" "$@"
 fi
 

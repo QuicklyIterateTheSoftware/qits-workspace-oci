@@ -87,17 +87,29 @@ introspects it at idp and hands the routes a short `qits-platform` JWT.
   person or an agent calling it needs to know why.
 
 `npm` itself is a shim that points npm at the platform's registries and authenticates to them.
-`npx` is the same shim, installed a second time as a symlink, so an `npx` that has to fetch a
-package authenticates exactly the same way instead of falling through to the real, uncredentialed
-binary underneath (qits-2254). The addresses are code plus `QITS_DOMAIN` (falling back to
-`wohlben.eu`), never injected URLs: the `@qits` scope at
+`npx` and `pnpm` are the same shim, installed as symlinks, so an `npx` that has to fetch a
+package (qits-2254) and a `pnpm` install (qits-5494, qits-5851) authenticate and route the same
+way instead of falling through to the real, uncredentialed binary underneath. The addresses are
+code plus `QITS_DOMAIN` (falling back to `wohlben.eu`), never injected URLs: the `@qits` scope at
 `https://registry.qits.<domain>/artifacts/npm/npm/` and everything else through the npmjs cache at
-`https://mirror.qits.<domain>/npm/npmjs/`. With `QITS_TOKEN` set it carries that as a per-host
-`_authToken` for both hosts; without it no auth key is added and the hosts refuse (see the shim's
-header). A lockfile written against those names resolves everywhere, so a plain `npm ci` works and
-nothing rewrites a lockfile. A workspace never needs a token file for any of this: no `~/.npmrc`
-(`HOME` is shared across every agent container, qits-1918) and no `NPM_CONFIG_USERCONFIG` pointing
-somewhere else — `npm` and `npx` on `PATH` already carry the credential.
+`https://registry.qits.<domain>/artifacts/npm/npmjs/`. With `QITS_TOKEN` set it carries that as a
+per-host `_authToken` (and both path-level keys, qits-1918); without it no auth key is added and
+the hosts refuse (see the shim's header). A lockfile written against those names resolves
+everywhere, so a plain `npm ci` or `pnpm install` works and nothing rewrites a lockfile.
+
+Both `pnpm@10.33.0` and `pnpm@12.31.0` are pre-installed into `COREPACK_HOME=/opt/corepack` (with
+`pnpm@12.31.0`'s `pnpm-native` pre-warmed so arbitrary non-root UIDs never need network or write
+access on first use, matching `ci-slot`). Because pnpm 11+ ignores `npm_config_*` environment
+variables, when invoked as `pnpm` the shim also prepends `--config.@qits:registry=<url>`, sets
+`pnpm_config_registry` and `pnpm_config_noproxy` (when node-routed), and forwards
+`npm_config_store_dir` to `pnpm_config_store_dir` when unset. When `QITS_TOKEN` is set, the `pnpm`
+branch atomically writes a container-local, token-free file
+`/tmp/qits-pnpm-auth-<uid>-<host>.npmrc` (mode `0600`) containing only literal `${QITS_TOKEN}`
+placeholders and points `pnpm_config_userconfig` at it: pnpm expands `QITS_TOKEN` from the
+environment at runtime, no secret is ever persisted to disk, and stale `$HOME/.npmrc` entries
+(`HOME` is shared across every agent container, qits-1918) are ignored. `npm` and `npx` write no
+files at all. `test-npm-shim.sh`, run offline (`--network=none`) by the `check` target as both
+root and `nobody`, proves all of this for `npm`, `npx`, `pnpm@10.33.0`, and `pnpm@12.31.0`.
 
 **A node-routed lease (qits-3004) overrides either registry.** The runner of a target that caches
 artifacts writes `/run/qits-node/artifacts.env` with the node mirror's own
