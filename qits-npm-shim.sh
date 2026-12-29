@@ -16,9 +16,12 @@
 # environment; pnpm 11 and newer ignore `npm_config_*` and read `pnpm_config_*` plus CLI flags and
 # userconfig instead. So when invoked as `pnpm`, this shim also:
 #
-#   * prepends `--config.@qits:registry=<url>` to `/usr/bin/pnpm` (works on pnpm 10 and pnpm 12,
-#     ahead of `-v`/`--version`/`--help`/`--dir`/`exec`/`run`/`dlx`/`install`, and outranks a
-#     project `.npmrc`);
+#   * for pnpm 11+ (or when no ancestor `package.json` pins pnpm 10 or older), prepends
+#     `--config.@qits:registry=<url>` to `/usr/bin/pnpm` (outranks a project `.npmrc`, since pnpm 11+
+#     dropped `npm_config_*` and ignores `pnpm_config_@qits:registry`). For pnpm <= 10, that flag is
+#     omitted: pnpm 10 already reads `npm_config_@qits:registry` from the environment (which outranks
+#     project `.npmrc`), whereas a leading `--config.*` flag breaks pnpm 10's npm-passthrough
+#     commands such as `pnpm view` (`ERR_PNPM_RECURSIVE_EXEC_FIRST_FAIL Command "view" not found`);
 #   * sets `pnpm_config_registry`, `pnpm_config_noproxy` (when node-routed), and forwards
 #     `npm_config_store_dir` to `pnpm_config_store_dir` when the latter is unset;
 #   * when `QITS_TOKEN` is set, atomically writes a container-local, token-free file under `/tmp`
@@ -138,7 +141,31 @@ if [ -n "$qits_node_hosts" ]; then
 fi
 
 if [ "$qits_invoked" = pnpm ]; then
-  set -- "$qits_real" "--config.@qits:registry=$qits_registry_url" "$@"
+  # pnpm 11+ dropped `npm_config_*` and ignores `pnpm_config_@qits:registry`, so it needs
+  # `--config.@qits:registry=<url>` on the command line to outrank a project `.npmrc`. pnpm <= 10
+  # already reads `npm_config_@qits:registry` from the environment (outranking project `.npmrc`),
+  # and a leading `--config.*` flag breaks pnpm 10's npm-passthrough commands (`pnpm view`, etc.).
+  # Mirror corepack's upward walk from $PWD for `packageManager` so pnpm <= 10 omits the flag.
+  qits_pnpm_major=
+  qits_dir=$PWD
+  while :; do
+    if [ -f "$qits_dir/package.json" ] && [ -r "$qits_dir/package.json" ]; then
+      qits_pm=$(sed -n 's/.*"packageManager"[[:space:]]*:[[:space:]]*"pnpm@\([0-9][0-9]*\)[^"]*".*/\1/p' "$qits_dir/package.json" | head -n 1)
+      if [ -n "$qits_pm" ]; then
+        qits_pnpm_major=$qits_pm
+        break
+      fi
+    fi
+    case "$qits_dir" in
+      /|'') break ;;
+      *) qits_dir=${qits_dir%/*}; [ -n "$qits_dir" ] || qits_dir=/ ;;
+    esac
+  done
+  if [ -z "$qits_pnpm_major" ] || [ "$qits_pnpm_major" -ge 11 ]; then
+    set -- "$qits_real" "--config.@qits:registry=$qits_registry_url" "$@"
+  else
+    set -- "$qits_real" "$@"
+  fi
   set -- "pnpm_config_registry=$qits_proxy_url" "$@"
   if [ -n "$qits_noproxy" ]; then
     set -- "pnpm_config_noproxy=$qits_noproxy" "$@"

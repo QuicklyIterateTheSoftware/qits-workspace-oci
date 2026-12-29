@@ -133,6 +133,9 @@ port=$(cat "$tmp/port")
 stub_proxy="http://127.0.0.1:$port"
 
 # Assert a JSONL request log matches expectations via node (exact JSON parsing, no regex fragility).
+cmd_log="$tmp/cmd.log"
+: > "$cmd_log"
+
 assert_requests() {
   desc=$1
   expr=$2
@@ -143,9 +146,11 @@ const reqs = lines.map((l) => JSON.parse(l));
 const fn = new Function("reqs", process.argv[2]);
 if (!fn(reqs)) {
   console.error("Assertion failed (" + process.argv[3] + "); requests were:\n" + JSON.stringify(reqs, null, 2));
+  const out = fs.existsSync(process.argv[4]) ? fs.readFileSync(process.argv[4], "utf8").trim() : "";
+  if (out) console.error("Command output was:\n" + out);
   process.exit(1);
 }
-' "$req_log" "$expr" "$desc" || fail "$desc"
+' "$req_log" "$expr" "$desc" "$cmd_log" || fail "$desc"
 }
 
 run_in() {
@@ -189,17 +194,22 @@ for ver in $pnpm_versions; do
   printf '//registry.qits.t.example/:_authToken=stale-home-token\n//registry.qits.t.example/artifacts/npm/npm/:_authToken=stale-home-token\n//registry.qits.t.example/artifacts/npm/npmjs/:_authToken=stale-home-token\n' \
     > "$home_stale/.npmrc"
 
-  # 1) Corepack dispatches to the exact pinned version offline, with --config.@qits:registry prepended.
+  # 1) Corepack dispatches to the exact pinned version offline, including from a subdirectory.
   got_ver=$(run_in "$proj" "$home_clean" pnpm --version | tail -n 1)
   [ "$got_ver" = "$ver" ] || fail "pnpm@$ver: pnpm --version printed '$got_ver'"
+  mkdir -p "$proj/packages/sub"
+  got_scoped=$(run_in "$proj/packages/sub" "$home_clean" pnpm config get @qits:registry | tail -n 1)
+  [ "$got_scoped" = "https://registry.qits.t.example/artifacts/npm/npm/" ] \
+    || fail "pnpm@$ver: subdir @qits:registry mismatch (got '$got_scoped')"
 
   # 2) Authenticated requests to the platform host (scoped + unscoped), overriding project .npmrc
   #    and ignoring stale $HOME/.npmrc.
   if [ "$can_route" = 1 ]; then rm -rf "$env_dir"; fi
   rm -f "/tmp/qits-pnpm-auth-${uid}-"*.npmrc
   : > "$req_log"
-  run_in "$proj" "$home_stale" QITS_TOKEN="$token" pnpm view @qits/test-pkg >/dev/null 2>&1 || true
-  run_in "$proj" "$home_stale" QITS_TOKEN="$token" pnpm view test-unscoped-pkg >/dev/null 2>&1 || true
+  : > "$cmd_log"
+  run_in "$proj" "$home_stale" QITS_TOKEN="$token" pnpm view @qits/test-pkg >>"$cmd_log" 2>&1 || true
+  run_in "$proj" "$home_stale" QITS_TOKEN="$token" pnpm view test-unscoped-pkg >>"$cmd_log" 2>&1 || true
 
   assert_requests "pnpm@$ver sends Bearer token to platform host for @qits and unscoped" '
     const scoped = reqs.find(r => !r.plain && r.host === "registry.qits.t.example"
@@ -233,8 +243,9 @@ for ver in $pnpm_versions; do
   # 4) Without QITS_TOKEN: no auth header sent and no auth file created.
   rm -f "/tmp/qits-pnpm-auth-${uid}-"*.npmrc
   : > "$req_log"
-  run_in "$proj" "$home_clean" pnpm view @qits/test-pkg >/dev/null 2>&1 || true
-  run_in "$proj" "$home_clean" pnpm view test-unscoped-pkg >/dev/null 2>&1 || true
+  : > "$cmd_log"
+  run_in "$proj" "$home_clean" pnpm view @qits/test-pkg >>"$cmd_log" 2>&1 || true
+  run_in "$proj" "$home_clean" pnpm view test-unscoped-pkg >>"$cmd_log" 2>&1 || true
   if [ -e "$auth_rc" ]; then
     fail "pnpm@$ver: auth file $auth_rc created without QITS_TOKEN"
   fi
@@ -248,10 +259,11 @@ for ver in $pnpm_versions; do
     printf 'QITS_NODE_NPM_PROXY_URL=http://127.0.0.1:%s/artifacts/registry/artifacts/npm/npmjs/\nQITS_NODE_NPM_REGISTRY_URL=http://127.0.0.1:%s/artifacts/registry/artifacts/npm/npm/\n' \
       "$port" "$port" > "$env_file"
     : > "$req_log"
+    : > "$cmd_log"
     run_in "$proj" "$home_stale" QITS_TOKEN="$token" NO_PROXY=localhost,192.168.0.0/16 \
-      pnpm view @qits/test-pkg >/dev/null 2>&1 || true
+      pnpm view @qits/test-pkg >>"$cmd_log" 2>&1 || true
     run_in "$proj" "$home_stale" QITS_TOKEN="$token" NO_PROXY=localhost,192.168.0.0/16 \
-      pnpm view test-unscoped-pkg >/dev/null 2>&1 || true
+      pnpm view test-unscoped-pkg >>"$cmd_log" 2>&1 || true
     assert_requests "pnpm@$ver sends no Authorization header to node mirror on 127.0.0.1" '
       const scoped = reqs.find(r => r.plain
         && /^\/artifacts\/registry\/artifacts\/npm\/npm\/@qits(%2[fF]|\/)test-pkg/.test(r.url)
@@ -302,8 +314,9 @@ printf '//registry.qits.t.example/:_authToken=stale-home-token\n//registry.qits.
 
 rm -f "/tmp/qits-pnpm-auth-${uid}-"*.npmrc
 : > "$req_log"
-run_in "$proj_npm" "$home_npm" QITS_TOKEN="$token" npm view @qits/test-pkg >/dev/null 2>&1 || true
-run_in "$proj_npm" "$home_npm" QITS_TOKEN="$token" npm view test-unscoped-pkg >/dev/null 2>&1 || true
+: > "$cmd_log"
+run_in "$proj_npm" "$home_npm" QITS_TOKEN="$token" npm view @qits/test-pkg >>"$cmd_log" 2>&1 || true
+run_in "$proj_npm" "$home_npm" QITS_TOKEN="$token" npm view test-unscoped-pkg >>"$cmd_log" 2>&1 || true
 if [ -e "$auth_rc" ]; then
   fail "npm: must not create $auth_rc"
 fi
@@ -328,10 +341,11 @@ if [ "$can_route" = 1 ]; then
   printf 'QITS_NODE_NPM_PROXY_URL=http://127.0.0.1:%s/artifacts/registry/artifacts/npm/npmjs/\nQITS_NODE_NPM_REGISTRY_URL=http://127.0.0.1:%s/artifacts/registry/artifacts/npm/npm/\n' \
     "$port" "$port" > "$env_file"
   : > "$req_log"
+  : > "$cmd_log"
   run_in "$proj_npm" "$home_npm" QITS_TOKEN="$token" NO_PROXY=localhost,192.168.0.0/16 \
-    npm view @qits/test-pkg >/dev/null 2>&1 || true
+    npm view @qits/test-pkg >>"$cmd_log" 2>&1 || true
   run_in "$proj_npm" "$home_npm" QITS_TOKEN="$token" NO_PROXY=localhost,192.168.0.0/16 \
-    npm view test-unscoped-pkg >/dev/null 2>&1 || true
+    npm view test-unscoped-pkg >>"$cmd_log" 2>&1 || true
   assert_requests "npm sends no Authorization header to node mirror on 127.0.0.1" '
     const scoped = reqs.find(r => r.plain
       && /^\/artifacts\/registry\/artifacts\/npm\/npm\/@qits(%2[fF]|\/)test-pkg/.test(r.url)
