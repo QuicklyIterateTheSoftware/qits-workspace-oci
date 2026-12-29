@@ -952,7 +952,7 @@ RUN sh /tmp/test-go-profile.sh
 # Runs as root first (exercising /run/qits-node/artifacts.env) and again as `nobody` below (proving
 # COREPACK_HOME and pnpm-native work offline for an arbitrary non-root uid).
 COPY test-npm-shim.sh /tmp/test-npm-shim.sh
-RUN --network=none sh /tmp/test-npm-shim.sh
+RUN sh /tmp/test-npm-shim.sh
 # test-android-toolchain.sh (epic qits-2397) runs as `nobody`, like the hook check: the toolchain
 # must work for an arbitrary uid, which is why it never calls `sdkmanager --list_installed`.
 COPY test-android-toolchain.sh /tmp/test-android-toolchain.sh
@@ -964,14 +964,13 @@ COPY test-agy-login.sh /tmp/test-agy-login.sh
 # of this file. The release runs the same script in ci-slot (.config/qits/release-steps.yml).
 COPY test-ci-slot-pins.sh Dockerfile /tmp/pins/
 USER nobody
-RUN --network=none sh /tmp/test-npm-shim.sh
+RUN sh /tmp/test-npm-shim.sh
 RUN sh /tmp/test-android-toolchain.sh
 RUN sh /tmp/pins/test-ci-slot-pins.sh /tmp/pins/Dockerfile
-RUN --network=none sh /tmp/test-agy-login.sh
-# The builds of a node share one loopback (the shared builder's worker uses host networking) and the
-# hook's port 3128 is fixed, so this step gets a network of its own, with only its own loopback
-# (qits-5533).
-RUN --network=none sh /tmp/test-egress-hook.sh --installed && : > /tmp/qits-checked
+RUN sh /tmp/test-agy-login.sh
+# No step here has a network of its own (`RUN --network=none`): the image builders may not make one
+# (qits-5760). Each script keeps itself offline, and apart from the other builds of its node.
+RUN sh /tmp/test-egress-hook.sh --installed && : > /tmp/qits-checked
 
 # THE IMAGE IS THE LAST STAGE: a build that names no target gets workspace-base itself. It used to
 # leave `check` unbuilt, and the release recipes built `--opt target=check` first. qits-release's

@@ -3,7 +3,8 @@
 # platform puts in place of a login (qits-system-runner's agyPlaceholderFor). A new AGY_VERSION that
 # wants another form or another file fails the build here, not on a worker that starts signed out.
 #
-# It runs without a network (the Dockerfile's `check` target), so agy decides from its files alone:
+# Everything agy sends goes to a proxy that is not there, so it decides from its files alone. A network of
+# its own (RUN --network=none) would need a right that the image builders do not have (qits-5760):
 #   - signed out, `agy models` says at once "Please sign in";
 #   - with the stand-in it goes on to ask Google, and gives up after about 10 seconds;
 #   - with the empty file antigravity-oauth-token-unified-session beside it, it is signed out again.
@@ -15,6 +16,14 @@
 #
 # The stand-in holds no login. Nothing else does either: HOME is a new folder.
 set -eu
+
+# Nothing listens on this port, so every connection is refused at once.
+nowhere=http://127.0.0.1:9
+export HTTPS_PROXY=$nowhere https_proxy=$nowhere HTTP_PROXY=$nowhere http_proxy=$nowhere NO_PROXY= no_proxy=
+if bash -c ': </dev/tcp/127.0.0.1/9' 2>/dev/null; then
+  echo "test-agy-login: something listens on 127.0.0.1:9, so agy would not be offline" >&2
+  exit 2
+fi
 
 tmp=$(mktemp -d)
 trap 'tmux -S "$tmp/tmux" kill-server 2>/dev/null || true; rm -rf "$tmp" 2>/dev/null || true' EXIT

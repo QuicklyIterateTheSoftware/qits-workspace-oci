@@ -108,8 +108,9 @@ branch atomically writes a container-local, token-free file
 placeholders and points `pnpm_config_userconfig` at it: pnpm expands `QITS_TOKEN` from the
 environment at runtime, no secret is ever persisted to disk, and stale `$HOME/.npmrc` entries
 (`HOME` is shared across every agent container, qits-1918) are ignored. `npm` and `npx` write no
-files at all. `test-npm-shim.sh`, run offline (`--network=none`) by the `check` target as both
-root and `nobody`, proves all of this for `npm`, `npx`, `pnpm@10.33.0`, and `pnpm@12.31.0`.
+files at all. `test-npm-shim.sh`, run by the `check` target as both root and `nobody`, proves all of
+this offline for `npm`, `npx`, `pnpm@10.33.0`, and `pnpm@12.31.0`: corepack may not download, and a
+stub proxy takes and logs every https connection.
 
 **A node-routed lease (qits-3004) overrides either registry.** The runner of a target that caches
 artifacts writes `/run/qits-node/artifacts.env` with the node mirror's own
@@ -256,14 +257,14 @@ container start would; the missing/empty cases run with no anchor at all, or wit
 earlier case's `QITS_TRUST_ANCHORS` populated now reset back to empty by `qits-trust-init`'s own
 `reset_public` — the same way a plain start without the variable always resets it. The Dockerfile's
 `check` target runs it with `--installed` as `nobody`, and the image's last stage depends on that
-target, so every build of the image builds it first (qits-3748). `--installed` needs a network of its
-own, so the step is `RUN --network=none` (by hand: `docker run --network none`): the builds of a node
-share one loopback, and the hook's port 3128 is fixed, so two builds would collide (qits-5533). It
-exits 2 where there is a route. In installed mode it also fails when the base's `qits-trust-init` sources no hooks
+target, so every build of the image builds it first (qits-3748). The builds
+of a node share one loopback and the hook's port 3128 is fixed (qits-5533), so the test runs a copy of
+the hook with a free port in its place, and checks in the installed text that the port is 3128. No
+check uses `RUN --network=none`: the image builders may not make a network (qits-5760). In installed
+mode it also fails when the base's `qits-trust-init` sources no hooks
 (`BROWSER_BASE` older than node-browser-base 2026.1125.234117) or the pinned CLI has no
 `egress forward` (older than qits-platform-access-cli 2026.1126.33114). To run it without docker,
-against a checkout of qits-build-images-oci (needs bash, python3, setsid, openssl and a free port
-3128):
+against a checkout of qits-build-images-oci (needs bash, python3, setsid and openssl):
 
     sh test-egress-hook.sh ../../qits-build-images/qits-build-images-oci/trust/qits-trust-init
 
