@@ -1,6 +1,5 @@
 # Shared by qits-workspace-profile.sh and qits-npm-shim.sh (qits-3004). A node-routed lease
-# (workspace, desk or agent) has its runner write /run/qits-node/artifacts.env — the same
-# node-git-routing volume qits-3003's /run/qits-node/gitconfig already lives in — with plain
+# (workspace, desk or agent) has its runner write /run/qits-node/artifacts.env with plain
 # `KEY=value` lines naming the node mirror's own addresses for the parts it serves:
 # QITS_NODE_MAVEN_REPOSITORY_URL, QITS_NODE_MAVEN_CENTRAL_URL, QITS_NODE_NPM_REGISTRY_URL,
 # QITS_NODE_NPM_PROXY_URL, QITS_NODE_GOPROXY. A lease that is not routed gets an EMPTY file, not a

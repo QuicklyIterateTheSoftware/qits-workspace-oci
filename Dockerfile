@@ -273,10 +273,7 @@ RUN chmod 0755 /usr/local/bin/qits-git-credential \
     # come back into it (qits-876 retired the commissioned client pair).
     && { ! grep -q -e QITS_COMMISSIONED_CLIENT -e client_credentials /usr/local/bin/qits-git-credential \
          || { echo "qits-git-credential: the commissioned-pair mint is back" >&2; exit 1; }; }
-# qits-3003's git mirror: the runner of a target with it keeps /run/qits-node/gitconfig (a
-# read-only mount) pointing reads at the node mirror and pushes at githost. git silently ignores a
-# missing include, so a container without the mount behaves exactly as before.
-RUN printf '[credential]\n\thelper = /usr/local/bin/qits-git-credential\n[include]\n\tpath = /run/qits-node/gitconfig\n' > /etc/qits-gitconfig
+RUN printf '[credential]\n\thelper = /usr/local/bin/qits-git-credential\n' > /etc/qits-gitconfig
 # The same credential, for the hands that are not git: `qits-token` prints the bearer for a platform
 # service (the release door, qits-ci's run list, …). Inert without the injected QITS_TOKEN; it
 # carries its reasoning in its header. It exists because an agent that could push, build and test
