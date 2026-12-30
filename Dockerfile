@@ -2,7 +2,7 @@
 #
 # It carries what a workspace container needs to work on a checkout: git and a shell toolchain,
 # JDK 25, Go 1.27, node + pnpm, python, a pinned Playwright Chromium with a pinned font stack, the
-# coding agent CLIs (Claude Code, Kimi Code, Antigravity), a browser MCP server the agent drives
+# coding agent CLIs (Claude Code, Antigravity), a browser MCP server the agent drives
 # (`qits-browser-mcp`), language servers (typescript-language-server, gopls), and sqlc.
 #
 # It carries NO daemon binary and no entrypoint. It is a base, not a runnable workspace.
@@ -306,9 +306,7 @@ RUN chmod 0755 /usr/local/bin/qits-token \
          || { echo "qits-token: answered without QITS_TOKEN" >&2; exit 1; }; } \
     && { ! grep -q -e QITS_COMMISSIONED_CLIENT -e client_credentials /usr/local/bin/qits-token \
          || { echo "qits-token: the commissioned-pair mint is back" >&2; exit 1; }; }
-# `ripgrep`/`fd-find` are general CLI tools (they benefit action scripts) and are also where kimi's
-# search tools resolve `rg`/`fd` on PATH — the npm-installed kimi bundle below ships only the `kimi`
-# CLI itself, not the sidekicks a desktop install carries. Debian names fd `fdfind`, which kimi handles.
+# `ripgrep`/`fd-find` are general CLI tools, for agents and action scripts. Debian names fd `fdfind`.
 
 # JDK 25 (Temurin, via the Adoptium apt repo). The projects this image builds — the Quarkus+Angular
 # fixture and qits itself — target `maven.compiler.release=25`, so JDK 17 (bookworm's default openjdk)
@@ -449,35 +447,7 @@ RUN curl -fsSL https://claude.ai/install.sh | bash -s ${CLAUDE_CODE_VERSION} \
     && rm -rf /root/.local/bin/claude /root/.local/share/claude /root/.claude
 ENV DISABLE_AUTOUPDATER=1
 
-# Kimi Code CLI — the second coding-agent harness (the retired monolith's docs/epics/qits-coding-agents/feature-ideas/kimi-code-harness.md).
-# Installed from npm, not the vendor's own installer (code.kimi.com/kimi-code/install.sh): that host
-# resolves to a Volcengine anti-DDoS address this estate's egress cannot reach (qits-1520, since
-# 2026-10-23), so every cold build of this layer failed outright. The same vendor also publishes the
-# identical CLI as `@moonshot-ai/kimi-code` on npm — a trusted-publisher release built by GitHub
-# Actions in MoonshotAI/kimi-code, not a third-party mirror — so it is fetched the same way the
-# @playwright/mcp layer above is: `npm install -g` plus an exact-version check. The version is pinned
-# via the ARG below, same as Claude Code; the exact-match check makes a wrong or missing version fail
-# the build loudly rather than shipping a silent mismatch — a missing `kimi` fails the comparison on
-# its own, since the `kimi --version` capture itself fails first. npm 11 skips the package's own
-# postinstall script by default (its allowScripts policy); that's fine here, because all the script
-# does is rename a leftover Python `kimi` shim it finds on PATH out of the way. The optional dependency
-# node-pty does not install either — no prebuilt binary for this platform/Node combination, and no
-# compiler in this image to build one from source — which is also fine: node-pty is only lazily
-# imported by the package's web UI terminal, never by the headless agent this image runs, so there's
-# no reason to add build-essential just to satisfy it. `rg`/`fd` still come from the base apt layer
-# above (see the comment near the top of this file), not from the bundle, so it never reaches out to
-# code.kimi.com for them either. The update preflight is disabled (immutable image — bump the ARG to
-# upgrade).
-ARG KIMI_CODE_VERSION=0.28.1
-RUN npm install -g @moonshot-ai/kimi-code@${KIMI_CODE_VERSION} \
-    && rm -rf /root/.npm \
-    && v="$(kimi --version)" \
-    && { [ "$v" = "${KIMI_CODE_VERSION}" ] || { \
-         echo "kimi --version printed '${v}', expected ${KIMI_CODE_VERSION}: npm install -g @moonshot-ai/kimi-code@${KIMI_CODE_VERSION} did not land the pinned release" >&2; \
-         exit 1; }; }
-ENV KIMI_CODE_NO_AUTO_UPDATE=1
-
-# Antigravity CLI (`agy`) — the third coding-agent harness (qits-5160).
+# Antigravity CLI (`agy`) — the second coding-agent harness (qits-5160).
 # Installed from Google's pinned public release tarball on storage.googleapis.com, verified by
 # sha512 per architecture (same shape as the Go and sqlc layers below). The tarball holds one
 # standalone ELF binary named `antigravity`; we extract it straight to /usr/local/bin/agy so it is
