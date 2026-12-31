@@ -185,6 +185,20 @@ the platform puts in place of a login. A new `AGY_VERSION` that does not take it
 It also starts its terminal: with the state that the workspace daemon writes once the owner accepted the terms, `agy` comes to its
 input line without a question.
 
+### ALSA `QITS_AUDIO_BRIDGE` plugin — `/etc/asound.conf`
+
+`qits-6089`: Claude Code's two-way `/voice call` (`voice-call.node`, Rust `cpal 0.15.3` + `alsa 0.9.1`)
+opens ALSA `"default"` directly via `libasound.so.2` with `SND_PCM_NONBLOCK` and `poll()`. The
+`alsa-qits` builder stage compiles `alsa-qits/pcm_qits.c` against `libasound2-dev` into
+`/usr/lib/<multiarch>/alsa-lib/libasound_module_pcm_qits.so` (keeping `libasound2-dev` out of the
+runtime image, and never installing `alsa-utils` so `qits-6047`'s `/usr/local/bin/arecord` shim is
+untouched) and installs `alsa-qits/asound.conf` at `/etc/asound.conf` (`pcm.!default` wrapping
+`pcm.qits` in `type plug` with the `"QITS Audio Bridge"` hint). Capture dials `QITS_AUDIO_BRIDGE`
+for raw 16 kHz mono `S16_LE` PCM; playback supports 16000–48000 Hz mono `S16_LE` with the
+`JETSKI-AUDIO/1 speaker rate=<N>` handshake, `'A'` audio frames (<= 32 KiB), and `'C'` barge-in
+clear frames. `test-alsa-qits.sh` runs the compiled `test_alsa_qits.c` harness in the `check`
+stage as `nobody` against the real `libasound.so.2` and an offline loopback mock bridge.
+
 ### The egress init hook — `/etc/qits/init.d/50-egress.sh`
 
 Epic qits-2525: agents are pointed at qits-egress for outside resources. Nothing in the network
@@ -204,7 +218,9 @@ anchor is present, the hook:
    by `--help` with its top-level usage and exit 0. Without the command it logs one stderr line
    and stops.
 2. Starts `qits egress forward --listen 127.0.0.1:3128` in a restart loop (2 s between runs),
-   logging to `/tmp/qits-egress-forward.log`, with every descriptor of the init detached.
+   logging to `/tmp/qits-egress-forward.log`, with every descriptor of the init detached. When
+   `qits egress forward --help` advertises `--media-listen` (qits-6089), it also passes
+   `--media-listen 127.0.0.1:3129` so loopback WebRTC media relays through `qits-egress`.
 3. Waits up to 3 s for 127.0.0.1:3128 to accept (bash's `/dev/tcp`). If it never does, it logs
    one stderr line and exports nothing. The loop keeps trying in the background.
 4. Exports `QITS_EGRESS_PROXY=127.0.0.1:3128`, `HTTPS_PROXY`/`https_proxy`/`HTTP_PROXY`/`http_proxy`

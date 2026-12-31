@@ -7,9 +7,12 @@
 # daemon: each /etc/qits/init.d/*.sh runs in a guarded subshell whose `export -p` is carried back, so
 # the exports below reach the daemon and everything it launches. POSIX sh — it runs under dash.
 #
-# It starts `qits egress forward --listen 127.0.0.1:3128` in a restart loop: the CLI accepts TCP on
-# that port and carries each connection over a websocket through the edge to qits-egress's proxy
-# listener, which no runner-placed container can reach directly. Then it points every HTTP client at
+# It starts `qits egress forward --listen 127.0.0.1:3128` (plus `--media-listen 127.0.0.1:3129` when
+# the pinned CLI advertises `--media-listen` in `qits egress forward --help`, qits-6089) in a restart
+# loop: the CLI accepts TCP on 3128 and carries each connection over a websocket through the edge to
+# qits-egress's proxy listener, which no runner-placed container can reach directly, and when
+# `--media-listen` is supported it also relays loopback UDP/TCP WebRTC media on 3129 over
+# `/egress/api/voice-media`. Then it points every HTTP client at
 # it: HTTPS_PROXY/HTTP_PROXY in both spellings, NODE_USE_ENV_PROXY for node's fetch, and the JVM's
 # proxy properties in JDK_JAVA_OPTIONS (read by the `java` launcher only, so native binaries and
 # other JVM embedders are untouched). NO_PROXY keeps loopback, the platform's own hosts and private
@@ -85,12 +88,19 @@ elif [ "${QITS_EGRESS:-on}" != off ] && [ -n "${QITS_DOMAIN:-}" ] && command -v 
     echo "qits-egress-hook: no platform trust anchor, the proxy stays off" >&2
   else
     _h=$(qits egress forward --help 2>/dev/null) || _h=''
+    _m=''
+    case "$_h" in *"--media-listen"*) _m=1 ;; esac
     case "$_h" in *"Usage: qits egress forward"*) _h=1 ;; *) _h='' ;; esac
     if [ -z "$_h" ]; then
       echo "qits-egress: the installed qits CLI has no 'egress forward'; no egress proxy for this container" >&2
     else
-      ( while :; do qits egress forward --listen 127.0.0.1:3128 >>/tmp/qits-egress-forward.log 2>&1; sleep 2; done ) \
-        </dev/null >/dev/null 2>&1 3>&- &
+      if [ -n "$_m" ]; then
+        ( while :; do qits egress forward --listen 127.0.0.1:3128 --media-listen 127.0.0.1:3129 >>/tmp/qits-egress-forward.log 2>&1; sleep 2; done ) \
+          </dev/null >/dev/null 2>&1 3>&- &
+      else
+        ( while :; do qits egress forward --listen 127.0.0.1:3128 >>/tmp/qits-egress-forward.log 2>&1; sleep 2; done ) \
+          </dev/null >/dev/null 2>&1 3>&- &
+      fi
       _up=''
       _i=0
       while [ "$_i" -lt 30 ]; do
@@ -110,7 +120,7 @@ elif [ "${QITS_EGRESS:-on}" != off ] && [ -n "${QITS_DOMAIN:-}" ] && command -v 
       fi
       unset _up _i
     fi
-    unset _h
+    unset _h _m
   fi
   unset _td
 fi

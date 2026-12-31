@@ -167,6 +167,31 @@ RUN set -eu; \
 
 FROM ${QITS_CLI_IMAGE} AS qits-cli
 
+# ALSA external ioplug plugin for QITS_AUDIO_BRIDGE (qits-6089): Claude Code's two-way `/voice call`
+# (`voice-call.node`, cpal 0.15.3 + alsa 0.9.1) opens ALSA "default" directly via libasound.so.2
+# (rather than /usr/local/bin/arecord). Built here with libasound2-dev so only the compiled plugin
+# shared library lands in workspace-base (never libasound2-dev headers or alsa-utils). The C test
+# harness is also compiled here and run in the `check` stage against workspace-base's real
+# libasound.so.2 and /etc/asound.conf.
+FROM debian:bookworm-slim AS alsa-qits
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends gcc libc6-dev libasound2-dev \
+    && rm -rf /var/lib/apt/lists/*
+COPY alsa-qits/pcm_qits.c /src/pcm_qits.c
+COPY alsa-qits/test_alsa_qits.c /src/test_alsa_qits.c
+RUN set -eu; \
+    multiarch="$(gcc -print-multiarch)"; \
+    install -d "/out/usr/lib/${multiarch}/alsa-lib" /out/test; \
+    gcc -O2 -Wall -Wextra -Werror -fPIC -shared \
+        -o "/out/usr/lib/${multiarch}/alsa-lib/libasound_module_pcm_qits.so" \
+        /src/pcm_qits.c -lasound; \
+    chmod 0644 "/out/usr/lib/${multiarch}/alsa-lib/libasound_module_pcm_qits.so"; \
+    gcc -O2 -Wall -Wextra -Werror \
+        -o /out/test/test-alsa-qits \
+        /src/test_alsa_qits.c -lasound -lpthread; \
+    chmod 0755 /out/test/test-alsa-qits
+
 # The stage is named only so the `check` target at the foot of this file can build on it; a build
 # that names no target gets the last stage, which is this one unchanged.
 FROM ${BROWSER_BASE} AS workspace-base
@@ -208,6 +233,7 @@ RUN apt-get update \
         tmux \
         ripgrep \
         fd-find \
+        libasound2 \
         skopeo \
     && rm -rf /var/lib/apt/lists/*
 
@@ -571,6 +597,16 @@ RUN apt-get update \
 COPY --from=pact /out/libpact_ffi.so /usr/local/lib/libpact_ffi.so
 RUN ldconfig
 
+# ALSA QITS_AUDIO_BRIDGE ioplug plugin and /etc/asound.conf (qits-6089). Coexists with qits-6047's
+# /usr/local/bin/arecord multicall shim in qits-workspace-godaemon: alsa-utils is never installed,
+# and libasound2-dev stays in the alsa-qits builder stage above.
+COPY --from=alsa-qits /out/usr/lib /usr/lib
+COPY alsa-qits/asound.conf /etc/asound.conf
+RUN chmod 0644 /etc/asound.conf \
+    && test -r "/usr/lib/$(gcc -print-multiarch)/alsa-lib/libasound_module_pcm_qits.so" \
+    && ! test -e /usr/bin/arecord \
+    && ! test -e /usr/include/alsa/pcm_external.h
+
 # Mount point for the shared credential volume (qits.workspace.claude-volume, default
 # qits_shared_dot_claude). Agent launches set HOME here so `claude` (~/.claude) and `agy`
 # (~/.gemini/antigravity-cli) read the operator's one-time OAuth login off the volume — see
@@ -930,11 +966,16 @@ COPY test-agy-login.sh /tmp/test-agy-login.sh
 # test-ci-slot-pins.sh (qits-5150): the Go tools and a CGO program with libpact_ffi, against the pins
 # of this file. The release runs the same script in ci-slot (.config/qits/release-steps.yml).
 COPY test-ci-slot-pins.sh Dockerfile /tmp/pins/
+# test-alsa-qits.sh (qits-6089): offline real-libasound.so.2 test of libasound_module_pcm_qits.so
+# and /etc/asound.conf against an in-process loopback mock QITS_AUDIO_BRIDGE TCP server.
+COPY --from=alsa-qits /out/test/test-alsa-qits /tmp/test-alsa-qits
+COPY test-alsa-qits.sh /tmp/test-alsa-qits.sh
 USER nobody
 RUN sh /tmp/test-npm-shim.sh
 RUN sh /tmp/test-android-toolchain.sh
 RUN sh /tmp/pins/test-ci-slot-pins.sh /tmp/pins/Dockerfile
 RUN sh /tmp/test-agy-login.sh
+RUN sh /tmp/test-alsa-qits.sh /tmp/test-alsa-qits
 # No step here has a network of its own (`RUN --network=none`): the image builders may not make one
 # (qits-5760). Each script keeps itself offline, and apart from the other builds of its node.
 RUN sh /tmp/test-egress-hook.sh --installed && : > /tmp/qits-checked

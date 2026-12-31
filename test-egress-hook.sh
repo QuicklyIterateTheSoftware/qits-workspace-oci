@@ -64,10 +64,18 @@ done
 # Below the ports that the kernel gives out by itself, so nobody gets it in passing.
 port_free() { ! bash -c ": </dev/tcp/127.0.0.1/$1" >/dev/null 2>&1; }
 hook_port=''
-for candidate in $(python3 -c 'import random; print(*random.sample(range(20000, 32000), 20))'); do
-  if port_free "$candidate"; then hook_port=$candidate; break; fi
+media_port=''
+for candidate in $(python3 -c 'import random; print(*random.sample(range(20000, 32000), 40))'); do
+  if port_free "$candidate"; then
+    if [ -z "$hook_port" ]; then
+      hook_port=$candidate
+    elif [ -z "$media_port" ] && [ "$candidate" != "$hook_port" ]; then
+      media_port=$candidate
+      break
+    fi
+  fi
 done
-[ -n "$hook_port" ] || { echo "test-egress-hook: no free port for the hook" >&2; exit 2; }
+[ -n "$hook_port" ] && [ -n "$media_port" ] || { echo "test-egress-hook: no free ports for the hook" >&2; exit 2; }
 listening() { ! port_free "$hook_port"; }
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/test-egress-hook.XXXXXX")
@@ -103,13 +111,13 @@ else
   hook=$installed/50-egress.sh
 fi
 if sh -n "$hook"; then pass "the hook parses as POSIX sh"; else fail "the hook does not parse"; fi
-for text in "qits egress forward --listen 127.0.0.1:3128 " "</dev/tcp/127.0.0.1/3128'" "QITS_EGRESS_PROXY=127.0.0.1:3128"; do
+for text in "qits egress forward --listen 127.0.0.1:3128 " "--media-listen 127.0.0.1:3129 " "</dev/tcp/127.0.0.1/3128'" "QITS_EGRESS_PROXY=127.0.0.1:3128"; do
   if grep -v '^#' "$hook" | grep -qF -- "$text"; then pass "the hook has '$text'"; else fail "the hook has no '$text'"; fi
 done
 hookdir=$tmp/init.d
 mkdir -p "$hookdir"
 for file in "$installed"/*.sh; do
-  sed "s/3128/$hook_port/g" "$file" >"$hookdir/${file##*/}" || fail "$file cannot be copied"
+  sed "s/3128/$hook_port/g; s/3129/$media_port/g" "$file" >"$hookdir/${file##*/}" || fail "$file cannot be copied"
 done
 
 # A throwaway self-signed anchor, minted once: the trust-anchor tests below pass it as
@@ -130,9 +138,21 @@ case "\$mode" in
        echo "Unmatched arguments from index 0: 'egress', 'forward'" >&2; exit 0 ;;
   unknown) echo "Unmatched argument at index 1: 'forward'" >&2; exit 2 ;;
 esac
-if [ "\${3:-}" = --help ]; then echo 'Usage: qits egress forward [-hV] [--listen=<host:port>] [--url=<wss url>]'; exit 0; fi
+if [ "\${3:-}" = --help ]; then
+  if [ "\$mode" = listen_media ]; then
+    echo 'Usage: qits egress forward [-hV] [--listen=<host:port>] [--media-listen=<host:port>] [--url=<wss url>]'
+  else
+    echo 'Usage: qits egress forward [-hV] [--listen=<host:port>] [--url=<wss url>]'
+  fi
+  exit 0
+fi
 [ "\$mode" = dead ] && exit 1
 [ "\${3:-}" = --listen ] || exit 2
+if [ "\$mode" = listen_media ]; then
+  [ "\${5:-}" = --media-listen ] && [ -n "\${6:-}" ] || exit 2
+else
+  [ "\$#" = 4 ] || exit 2
+fi
 exec python3 -c '
 import socket, sys
 host, port = sys.argv[1].rsplit(":", 1)
@@ -232,7 +252,21 @@ for entry in "qits.$domain" "*.qits.$domain" "nodes.$domain"; do
 done
 if [ "$(lines "$tmp/err")" = 0 ]; then pass "listen: the init is quiet"; else fail "listen: stderr '$(cat "$tmp/err")'"; fi
 if [ "$(cat "$tmp/alive")" = yes ]; then pass "listen: the forwarder outlives the init"; else fail "listen: nothing accepts on 127.0.0.1:$hook_port once the init exec'd"; fi
-if grep -qE '^(_h|_p|_n|_up|_i|_td|_c|_ch|_cp)=' "$tmp/out"; then fail "listen: the hook leaked a helper variable"; else pass "listen: no helper variable leaks"; fi
+if grep -qE '^(_h|_m|_p|_n|_up|_i|_td|_c|_ch|_cp)=' "$tmp/out"; then fail "listen: the hook leaked a helper variable"; else pass "listen: no helper variable leaks"; fi
+
+# 1b. A CLI that advertises --media-listen (qits-6089): the hook passes --media-listen 127.0.0.1:3129.
+start listen_media QITS_DOMAIN="$domain" QITS_TRUST_ANCHORS="$anchor_cert"
+if has_line "egress forward --listen 127.0.0.1:$hook_port --media-listen 127.0.0.1:$media_port" "$tmp/argv"; then
+  pass "listen_media: the stub was started with '--listen 127.0.0.1:$hook_port --media-listen 127.0.0.1:$media_port'"
+else
+  fail "listen_media: the stub's argv was '$(tr '\n' ';' <"$tmp/argv")'"
+fi
+if has_line "QITS_EGRESS_PROXY=127.0.0.1:$hook_port" "$tmp/out" && [ "$(lines "$tmp/err")" = 0 ] && [ "$(cat "$tmp/alive")" = yes ]; then
+  pass "listen_media: exports proxy, quiet, and forwarder outlives init"
+else
+  fail "listen_media: exported '$(exported | tr '\n' ' ')', stderr '$(cat "$tmp/err")', alive '$(cat "$tmp/alive")'"
+fi
+if grep -qE '^(_h|_m|_p|_n|_up|_i|_td|_c|_ch|_cp)=' "$tmp/out"; then fail "listen_media: the hook leaked a helper variable"; else pass "listen_media: no helper variable leaks"; fi
 
 # 2. JDK_JAVA_OPTIONS a creator already set is appended to, not replaced.
 start listen QITS_DOMAIN="$domain" QITS_TRUST_ANCHORS="$anchor_cert" JDK_JAVA_OPTIONS=-Dcreator=1
@@ -295,7 +329,7 @@ companion_is() {
     "MAVEN_ARGS=${5:-}-Daether.connector.http.useSystemProperties=true" | sort >"$tmp/want"
   if exported | sort | cmp -s "$tmp/want" -; then pass "$1: exports the companion and no more"; else fail "$1: exported $(exported | sort | diff "$tmp/want" -)"; fi
   if [ -s "$tmp/argv" ]; then fail "$1: qits was called ($(tr '\n' ';' <"$tmp/argv"))"; else pass "$1: no forwarder"; fi
-  if grep -qE '^(_h|_p|_n|_up|_i|_td|_c|_ch|_cp)=' "$tmp/out"; then fail "$1: the hook leaked a helper variable"; else pass "$1: no helper variable leaks"; fi
+  if grep -qE '^(_h|_m|_p|_n|_up|_i|_td|_c|_ch|_cp)=' "$tmp/out"; then fail "$1: the hook leaked a helper variable"; else pass "$1: no helper variable leaks"; fi
 }
 python3 -c '
 import socket, sys
