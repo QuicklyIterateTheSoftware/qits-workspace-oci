@@ -16,6 +16,9 @@
  *   or detached (immediate 0-byte EOF).
  */
 #define _GNU_SOURCE
+#if defined(__PIC__) && !defined(PIC)
+#define PIC 1 /* alsa/global.h gates dynamic SND_PCM_PLUGIN_SYMBOL on PIC, not __PIC__ */
+#endif
 
 #include <arpa/inet.h>
 #include <ctype.h>
@@ -521,7 +524,7 @@ static void qits_capture_update_wake(snd_pcm_ioplug_t *io)
 		qits_wake_set(q, 0);
 }
 
-static void qits_capture_write_ring(const snd_pcm_ioplug_t *io, uint64_t hw_total,
+static void qits_capture_write_ring(snd_pcm_ioplug_t *io, uint64_t hw_total,
 				    const uint8_t *pcm_bytes, snd_pcm_uframes_t frames)
 {
 	const snd_pcm_channel_area_t *areas = snd_pcm_ioplug_mmap_areas(io);

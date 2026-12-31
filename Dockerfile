@@ -183,7 +183,7 @@ COPY alsa-qits/test_alsa_qits.c /src/test_alsa_qits.c
 RUN set -eu; \
     multiarch="$(gcc -print-multiarch)"; \
     install -d "/out/usr/lib/${multiarch}/alsa-lib" /out/test; \
-    gcc -O2 -Wall -Wextra -Werror -fPIC -shared \
+    gcc -O2 -Wall -Wextra -Werror -DPIC -fPIC -shared \
         -o "/out/usr/lib/${multiarch}/alsa-lib/libasound_module_pcm_qits.so" \
         /src/pcm_qits.c -lasound; \
     chmod 0644 "/out/usr/lib/${multiarch}/alsa-lib/libasound_module_pcm_qits.so"; \
