@@ -1,0 +1,20 @@
+{
+  "tests": 0,
+  "failed": 0,
+  "skipped": 0,
+  "durationMs": 0,
+  "warnings": 0,
+  "measuredFiles": 0,
+  "baseline": {
+    "version": "2027.102.160626",
+    "sha": "9b7a5de38af77b7de1556e3fd83bcc3d03c3de30",
+    "tests": 0,
+    "failed": 0,
+    "skipped": 0,
+    "durationMs": 0,
+    "testsDelta": 0,
+    "failedDelta": 0,
+    "skippedDelta": 0,
+    "durationMsDelta": 0
+  }
+}
