@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "repository": "qits-workspace-oci",
+  "projectSlug": "qits",
+  "version": "2027.102.160626",
+  "tag": "2027.102.160626",
+  "previousTag": "2027.102.150524",
+  "foldSha": "9b7a5de38af77b7de1556e3fd83bcc3d03c3de30",
+  "releaseRequest": {
+    "id": "01a2d724-914f-77c4-a9e6-920f14123d79",
+    "qualifiedId": "qworo-rr-441",
+    "url": "https://qits.wohlben.eu/releases/requests/qworo-rr-441"
+  },
+  "sourceBranches": [],
+  "tickets": [],
+  "reports": [
+    "tests.json"
+  ]
+}
